@@ -1,0 +1,41 @@
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Build output and generated assets
+*.o
+*.so
+*.pyc
+__pycache__/
+dist/
+build/
+out/
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+.pre*
+
+# Runtime state and caches
+.cache/
+.local/state/
+*.pid
+*.sock
+
+# Private material that must never be committed
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+.env
+.env.*
+*token*
+*secret*
