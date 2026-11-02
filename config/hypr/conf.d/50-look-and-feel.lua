@@ -30,8 +30,19 @@ hl.config({
     animations = {
         enabled = true,
     },
+    render = {
+        -- Color management is disabled; per-monitor cm options are omitted.
+        cm_enabled = false,
+        cm_auto_hdr = 0,
+        -- Let fullscreen games and video bypass compositing for lower latency and GPU usage.
+        direct_scanout = 1,
+    },
     dwindle = {
         preserve_split = true,
+    },
+    misc = {
+        -- A reload replaces screencopy sources and can kill the shell's capture; use lerp-reload.
+        disable_autoreload = true,
     },
     debug = {
         -- Variable refresh keeps idle CPU low.
