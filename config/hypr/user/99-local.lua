@@ -1,0 +1,15 @@
+-- 99-local.lua — your machine-specific Hyprland settings.
+--
+-- install.sh creates this file once (only_if_missing) and never overwrites it.
+-- It loads last because it is inside conf.d/, so anything here wins over the
+-- repository defaults.
+--
+-- Examples:
+--
+-- hl.monitor({ output = "desc:BOE 0x095F", mode = "2560x1600@165", position = "0x0", scale = 1.5 })
+--
+-- hl.bind("SUPER + F1", hl.dsp.exec_cmd("your-command"))
+--
+-- hl.window_rule({ match = { class = "SomeApp" }, float = true })
+--
+-- Keep one setting per line so a later conflict is easy to spot.
