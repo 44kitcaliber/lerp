@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Lerp
+Comment=Lerp on Hyprland (Wayland)
+Exec=sh -c "if command -v uwsm >/dev/null 2>&1; then uwsm start -e -D Hyprland hyprland.desktop || exec Hyprland; exit 0; fi; exec Hyprland"
+TryExec=Hyprland
+DesktopNames=Hyprland
+Keywords=Hyprland;Wayland;tiling;
+Terminal=false
+StartupNotify=false

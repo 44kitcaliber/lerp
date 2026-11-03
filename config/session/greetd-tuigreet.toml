@@ -1,0 +1,24 @@
+# Example greetd configuration for a Lerp session.
+#
+# Install as /etc/greetd/config.toml (root), review it against your greetd and
+# tuigreet versions, then restart greetd. This file is an example, not
+# something the repository installs.
+#
+# Login managers read session entries from system directories. A session
+# installed under $XDG_DATA_HOME/wayland-sessions is not visible to a system
+# greeter until it is copied to /usr/share/wayland-sessions (root):
+#
+#   sudo install -Dm644 applications/lerp-session.desktop \
+#     /usr/share/wayland-sessions/lerp-session.desktop
+#
+# See docs/session.md.
+
+[terminal]
+vt = 1
+
+[default_session]
+# tuigreet lists Wayland sessions from its session directories. The exact
+# default paths depend on the greetd/tuigreet version; pass them explicitly
+# and keep the system path in sync with the file above.
+command = "tuigreet --time --remember --remember-session --sessions /usr/share/wayland-sessions"
+user = "greeter"

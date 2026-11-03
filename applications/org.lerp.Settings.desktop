@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=System Settings
+GenericName=Settings
+Comment=Configure Lerp: appearance, Dock, menu bar, displays, wallpaper and accounts
+# Keep the first Exec token on the system PATH. xdg-desktop-portal resolves this
+# entry as the host process to register with a minimal session PATH that does
+# not contain $XDG_BIN_HOME; a bare `Exec=lerp-settings` makes GDesktopAppInfo
+# return NULL and the portal logs "App info not found for 'org.lerp.Settings'".
+Exec=sh -c "exec lerp-settings"
+Icon=org.gnome.Settings
+Terminal=false
+Categories=Settings;
+Keywords=lerp;preferences;system;appearance;theme;dock;menu bar;wallpaper;display;account;
+StartupNotify=true
+StartupWMClass=org.lerp.Settings
