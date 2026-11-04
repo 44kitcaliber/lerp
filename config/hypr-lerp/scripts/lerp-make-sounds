@@ -1,0 +1,22 @@
+#!/bin/sh
+# Wrapper around `lerp-dev sounds` (LERP_DEV > PATH > repo build tree).
+
+set -u
+
+if [ -n "${LERP_DEV-}" ]; then
+    dev=$LERP_DEV
+else
+    dev=$(command -v lerp-dev 2>/dev/null || :)
+    if [ -z "$dev" ]; then
+        self=$(readlink -f "$0" 2>/dev/null)
+        root=$(CDPATH='' cd -- "$(dirname -- "${self:-$0}")/../../.." 2>/dev/null && pwd -P)
+        [ -n "$root" ] && dev=$root/build/tools/lerp-dev
+    fi
+fi
+
+if [ -z "$dev" ] || [ ! -f "$dev" ] || [ ! -x "$dev" ]; then
+    printf '%s\n' 'lerp-make-sounds: lerp-dev not found (run tools/build-dev.sh or install.sh)' >&2
+    exit 1
+fi
+
+exec "$dev" sounds "$@"
