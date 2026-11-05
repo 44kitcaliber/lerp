@@ -1,0 +1,15 @@
+{
+  "name": "Lerp",
+  "dark": true,
+  "accent": "#0A84FF",
+  "background": "#101014",
+  "surface": "#1B1B22",
+  "foreground": "#F2F2F7",
+  "muted": "#8E8E93",
+  "red": "#FF453A",
+  "green": "#30D158",
+  "yellow": "#FFD60A",
+  "blue": "#0A84FF",
+  "magenta": "#BF5AF2",
+  "cyan": "#64D2FF"
+}

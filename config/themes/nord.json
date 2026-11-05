@@ -1,0 +1,15 @@
+{
+  "name": "Nord",
+  "dark": true,
+  "accent": "#88C0D0",
+  "background": "#2E3440",
+  "surface": "#3B4252",
+  "foreground": "#ECEFF4",
+  "muted": "#7A869A",
+  "red": "#BF616A",
+  "green": "#A3BE8C",
+  "yellow": "#EBCB8B",
+  "blue": "#81A1C1",
+  "magenta": "#B48EAD",
+  "cyan": "#8FBCBB"
+}

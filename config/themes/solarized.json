@@ -1,0 +1,15 @@
+{
+  "name": "Solarized Light",
+  "dark": false,
+  "accent": "#268BD2",
+  "background": "#FDF6E3",
+  "surface": "#EEE8D5",
+  "foreground": "#657B83",
+  "muted": "#93A1A1",
+  "red": "#DC322F",
+  "green": "#859900",
+  "yellow": "#B58900",
+  "blue": "#268BD2",
+  "magenta": "#D33682",
+  "cyan": "#2AA198"
+}
