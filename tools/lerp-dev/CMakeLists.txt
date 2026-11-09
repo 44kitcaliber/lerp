@@ -10,14 +10,22 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network)
 option(LERPDEV_BUILD_TESTS "Build the lerp-dev QtTest suite" ON)
 
 add_library(lerp_dev_core STATIC
+    checks.cpp
+    checks.h
     io.cpp
     io.h
     jsonutil.cpp
     jsonutil.h
+    manifest.cpp
+    sanitize.cpp
+    sanitize.h
     socket.cpp
     socket.h
     util.cpp
     util.h
+    manifest.h
+    toml.cpp
+    toml.h
 )
 target_include_directories(lerp_dev_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(lerp_dev_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network)
@@ -26,3 +34,14 @@ add_executable(lerp-dev main.cpp)
 target_link_libraries(lerp-dev PRIVATE lerp_dev_core)
 
 install(TARGETS lerp-dev RUNTIME DESTINATION libexec/lerp)
+
+if(LERPDEV_BUILD_TESTS)
+    enable_testing()
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+    add_executable(tst_toml tests/tst_toml.cpp)
+    target_link_libraries(tst_toml PRIVATE lerp_dev_core Qt6::Test)
+    target_compile_definitions(tst_toml PRIVATE
+        LERPDEV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME tst_toml COMMAND tst_toml)
+    set_tests_properties(tst_toml PROPERTIES TIMEOUT 30)
+endif()
