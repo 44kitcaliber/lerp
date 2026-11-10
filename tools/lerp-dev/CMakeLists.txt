@@ -11,6 +11,8 @@ option(LERPDEV_BUILD_TESTS "Build the lerp-dev QtTest suite" ON)
 
 add_library(lerp_dev_core STATIC
     checks.cpp
+    catalog.cpp
+    catalog.h
     checks.h
     io.cpp
     io.h
@@ -19,8 +21,12 @@ add_library(lerp_dev_core STATIC
     manifest.cpp
     sanitize.cpp
     sanitize.h
+    plugin.cpp
+    plugin.h
     socket.cpp
     socket.h
+    theme.cpp
+    theme.h
     util.cpp
     util.h
     manifest.h
