@@ -11,11 +11,17 @@ option(LERPDEV_BUILD_TESTS "Build the lerp-dev QtTest suite" ON)
 
 add_library(lerp_dev_core STATIC
     checks.cpp
+    bench.cpp
+    bench.h
     catalog.cpp
     catalog.h
     checks.h
     io.cpp
+    imageops.cpp
+    imageops.h
     io.h
+    keybinds.cpp
+    keybinds.h
     jsonutil.cpp
     jsonutil.h
     manifest.cpp
@@ -23,10 +29,18 @@ add_library(lerp_dev_core STATIC
     sanitize.h
     plugin.cpp
     plugin.h
+    rice.cpp
+    rice.h
+    sounds.cpp
+    sounds.h
     socket.cpp
     socket.h
     theme.cpp
     theme.h
+    tone.cpp
+    tone.h
+    uivisual.cpp
+    uivisual.h
     util.cpp
     util.h
     manifest.h
