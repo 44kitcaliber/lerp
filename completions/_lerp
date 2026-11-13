@@ -1,0 +1,223 @@
+#compdef lerp
+
+_lerp_shells() {
+    local -a shells
+    local line id
+    while IFS= read -r line; do
+        id=${${line#??}%%[[:space:]]*}
+        [[ -n "$id" && "$id" != "no" ]] && shells+=("$id")
+    done < <(lerp shell list 2>/dev/null)
+    (( ${#shells} )) && _describe -t shells 'installed shell' shells
+}
+
+_lerp_theme_packs() {
+    local -a packs
+    local line id
+    while IFS= read -r line; do
+        id=${line%%[[:space:]]*}
+        [[ -n "$id" && "$id" != "no" ]] && packs+=("$id")
+    done < <(lerp theme pack list 2>/dev/null)
+    (( ${#packs} )) && _describe -t packs 'theme pack' packs
+}
+
+_lerp() {
+    local -a commands
+    commands=(
+        'config:Read, write, export and apply desktop settings'
+        'shell:Inspect or switch the active Quickshell presentation'
+        'theme:Switch colour scheme, appearance mode, or accent colour'
+        'wallpaper:Manage still, video and light/dark pair wallpapers'
+        'screenshot:Capture a region, window, or full screen'
+        'record:Toggle screen recording'
+        'settings:Open or toggle the standalone Settings app'
+        'reload:Safely reload Hyprland while keeping the shell healthy'
+        'profile:Switch shell profile (full|lite)'
+        'plugins:Manage Lerp plugins'
+        'doctor:Run a read-only session health report'
+        'monitor:Inspect and switch Hyprland outputs'
+        'window:Live Hyprland window actions'
+        'workspace:Change the active workspace layout'
+        'keybinds:Print live Hyprland keybindings'
+        'appearance:Toggle Hyprland animations, blur, shadows, gaps and corners'
+        'a11y:Accessibility controls'
+        'share:Copy screenshots, text or files to the clipboard'
+        'rice:Inspect or validate the Lerp repository manifest'
+        'update:Update Lerp components'
+        'restore:Restore backups created by install.sh'
+        'version:Show Lerp version'
+        'help:Show help'
+    )
+
+    if (( CURRENT == 2 )); then
+        _describe -t commands 'lerp command' commands
+        return
+    fi
+
+    local cmd=$words[2]
+    shift words
+    (( CURRENT-- ))
+
+    case "$cmd" in
+        config)
+            local -a subcmds=(
+                'get:Read a live value from the running store'
+                'set:Write a value through the running store IPC'
+                'reset:Reset a section to defaults'
+                'list:Print embedded schema defaults'
+                'schema:Print the top-level section/key roster'
+                'open:Open Settings at an optional page'
+                'export:Export live config.json to stdout or a file'
+                'apply:Apply a declarative JSON config file'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t subcommands 'config subcommand' subcmds
+            else
+                case "$words[2]" in
+                    export) _files ;;
+                    apply) _arguments '--dry-run[Preview without writing]' '-n[Preview without writing]' '1:config file:_files -g "*.json"' ;;
+                esac
+            fi
+            ;;
+        shell)
+            local -a subcmds=(
+                'status:Show the active shell'
+                'list:List installed shells'
+                'use:Switch the active shell'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t subcommands 'shell subcommand' subcmds
+            elif [[ "$words[2]" == "use" ]]; then
+                _arguments '--no-restart[Do not restart a running shell]' '1:shell:_lerp_shells'
+            fi
+            ;;
+        theme)
+            local -a subcmds=(
+                'dark:Switch to dark mode'
+                'light:Switch to light mode'
+                'auto:Switch to automatic appearance mode'
+                'accent:Set accent colour (#RRGGBB)'
+                'pack:List or apply drop-in theme packs'
+                'list:List available colour schemes'
+                'use:Apply a colour scheme'
+                'apply:Apply a colour scheme'
+                'show:Inspect a colour scheme'
+                'current:Show currently applied colour scheme'
+                'validate:Validate colour schemes'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t subcommands 'theme subcommand' subcmds
+            elif [[ "$words[2]" == "pack" ]]; then
+                local -a pack_subcmds=(
+                    'list:List drop-in theme packs'
+                    'apply:Apply a drop-in theme pack'
+                )
+                if (( CURRENT == 3 )); then
+                    _describe -t subcommands 'theme pack subcommand' pack_subcmds
+                elif [[ "$words[3]" == "apply" ]]; then
+                    shift 2 words
+                    (( CURRENT -= 2 ))
+                    _arguments \
+                        '--dry-run[Preview without applying]' \
+                        '-n[Preview without applying]' \
+                        '1:theme pack:_alternative "packs:theme pack:_lerp_theme_packs" "directories:pack directory:_files -/"'
+                fi
+            fi
+            ;;
+        wallpaper)
+            local -a subcmds=(
+                'set:Apply a still or video wallpaper'
+                'pair:Apply a light/dark wallpaper pair'
+                'appearance:Set wallpaper appearance mode'
+                'list:List wallpapers and detected light/dark pairs'
+                'refresh:Rescan the wallpaper directory'
+                'toggle:Toggle the wallpaper picker'
+                'open:Open the wallpaper picker'
+                'close:Close the wallpaper picker'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t subcommands 'wallpaper subcommand' subcmds
+            else
+                case "$words[2]" in
+                    set) _files ;;
+                    pair) _files ;;
+                    list) _files -/ ;;
+                    appearance)
+                        local -a modes=(auto light dark dynamic)
+                        _describe -t modes 'appearance mode' modes
+                        ;;
+                esac
+            fi
+            ;;
+        screenshot)
+            local -a modes=('region:Select a screen region' 'window:Capture active window' 'screen:Capture full screen')
+            _describe -t modes 'screenshot mode' modes
+            ;;
+        record)
+            local -a actions=('toggle:Toggle screen recording')
+            _describe -t actions 'record action' actions
+            ;;
+        settings)
+            _arguments \
+                '--toggle[Toggle the Settings window]' \
+                '(-p --pane)'{-p,--pane}'[Open a specific pane]:pane:(general appearance bar dock wallpaper displays sound network bluetooth keyboard mouse notifications privacy plugins about)' \
+                '1:pane:(general appearance bar dock wallpaper displays sound network bluetooth keyboard mouse notifications privacy plugins about)'
+            ;;
+        reload)
+            _arguments '--full[Run full Hyprland reload]' '--dry-run[Preview without reloading]'
+            ;;
+        profile)
+            local -a profiles=('full:Full shell features' 'lite:Lightweight profile')
+            _describe -t profiles 'profile' profiles
+            ;;
+        plugins|plugin)
+            local -a subcmds=(list enable disable validate add update remove clone doctor)
+            (( CURRENT == 2 )) && _describe -t subcommands 'plugin subcommand' subcmds
+            ;;
+        monitor)
+            local -a subcmds=(list focused internal external-active external-only recover status)
+            (( CURRENT == 2 )) && _describe -t subcommands 'monitor subcommand' subcmds
+            ;;
+        window)
+            local -a subcmds=(pop unpop minimize restore-minimized show-minimized tiled-fullscreen transparency close-all state)
+            (( CURRENT == 2 )) && _describe -t subcommands 'window subcommand' subcmds
+            ;;
+        workspace)
+            local -a subcmds=(current set cycle list)
+            (( CURRENT == 2 )) && _describe -t subcommands 'workspace subcommand' subcmds
+            ;;
+        keybinds)
+            _arguments '--print[Aligned table]' '--json[JSON output]'
+            ;;
+        appearance)
+            local -a subcmds=(status animations blur shadows reduce-motion gaps corners aspect)
+            (( CURRENT == 2 )) && _describe -t subcommands 'appearance subcommand' subcmds
+            ;;
+        a11y)
+            local -a subcmds=(status orca high-contrast reduce-motion)
+            (( CURRENT == 2 )) && _describe -t subcommands 'a11y subcommand' subcmds
+            ;;
+        share)
+            local -a subcmds=(screenshot text file)
+            if (( CURRENT == 2 )); then
+                _describe -t subcommands 'share subcommand' subcmds
+            elif [[ "$words[2]" == "file" ]]; then
+                _files
+            elif [[ "$words[2]" == "screenshot" ]]; then
+                local -a modes=(region window screen)
+                _describe -t modes 'screenshot mode' modes
+            fi
+            ;;
+        rice)
+            local -a subcmds=(doctor manifest list status)
+            (( CURRENT == 2 )) && _describe -t subcommands 'rice subcommand' subcmds
+            ;;
+        update)
+            _arguments '--dry-run[Preview update]' '--yes[Skip confirmation]' '--help[Show help]'
+            ;;
+        restore)
+            _arguments '--list[List backups]' '--latest[Restore newest backup]' '--dry-run[Preview restore]' '--yes[Skip confirmation]'
+            ;;
+    esac
+}
+
+_lerp "$@"
