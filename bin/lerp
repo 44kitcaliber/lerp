@@ -1,0 +1,1070 @@
+#!/bin/sh
+# Unified declarative CLI for the Lerp desktop.
+set -eu
+
+SELF=$0
+if command -v readlink >/dev/null 2>&1; then
+    _resolved=$(readlink -f -- "$SELF" 2>/dev/null || true)
+    [ -n "$_resolved" ] && SELF=$_resolved
+fi
+BIN_DIR=$(CDPATH='' cd -- "$(dirname -- "$SELF")" && pwd)
+REPO_ROOT=$(CDPATH='' cd -- "$BIN_DIR/.." 2>/dev/null && pwd || true)
+
+SHELL_NAME=${LERP_NAME:-Lerp}
+CONFIG_HOME=${XDG_CONFIG_HOME:-${HOME:?HOME is not set}/.config}
+DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+
+for _c in \
+    "$DATA_HOME/lerp/lib/lerp-common.sh" \
+    "${REPO_ROOT:+$REPO_ROOT/lib/lerp-common.sh}"; do
+    if [ -n "$_c" ] && [ -r "$_c" ]; then
+        # shellcheck source=/dev/null
+        . "$_c"
+        break
+    fi
+done
+
+die() {
+    printf 'lerp: %s\n' "$1" >&2
+    exit "${2:-1}"
+}
+
+find_helper() {
+    helper=$1
+    found=$(command -v "$helper" 2>/dev/null || true)
+    if [ -n "$found" ] && [ -x "$found" ]; then
+        printf '%s' "$found"
+        return 0
+    fi
+    if [ -x "$BIN_DIR/$helper" ]; then
+        printf '%s' "$BIN_DIR/$helper"
+        return 0
+    fi
+    return 1
+}
+
+delegate() {
+    helper=$1
+    shift
+    path=$(find_helper "$helper") || die "'$helper' not found on PATH or in $BIN_DIR" 127
+    exec "$path" "$@"
+}
+
+need_shell() {
+    command -v qs >/dev/null 2>&1 || die "qs (Quickshell) is not installed"
+    qs -c "$SHELL_NAME" ipc show >/dev/null 2>&1 || die "$SHELL_NAME is not running; start it with lerp-start"
+}
+
+qs_ipc() {
+    need_shell
+    qs -c "$SHELL_NAME" ipc call "$@"
+}
+
+lerp_version() {
+    if [ -n "$REPO_ROOT" ] && [ -f "$REPO_ROOT/manifest.toml" ]; then
+        ver=$(lerp_toml_get "$REPO_ROOT/manifest.toml" version rice 2>/dev/null || true)
+        if [ -n "$ver" ]; then
+            printf '%s\n' "$ver"
+            return 0
+        fi
+    fi
+    if [ -f "$CONFIG_HOME/quickshell/Lerp/VERSION" ]; then
+        ver=$(head -n 1 "$CONFIG_HOME/quickshell/Lerp/VERSION" | tr -d '[:space:]')
+        if [ -n "$ver" ]; then
+            printf '%s\n' "$ver"
+            return 0
+        fi
+    fi
+    printf '1.0.0\n'
+}
+
+usage() {
+    cat <<'EOF'
+Usage: lerp <command> [args...]
+
+Unified CLI for the Lerp desktop.
+
+Core commands:
+  config       Read, write, export and apply declarative desktop settings
+  shell        Inspect or switch the active Quickshell presentation
+  theme        Switch colour scheme, dark/light/auto mode, or accent colour
+  wallpaper    Manage still, video and light/dark pair wallpapers
+  screenshot   Capture a region, window, or full screen
+  record       Toggle screen recording
+  settings     Open or toggle the standalone Settings app
+  reload       Safely reload Hyprland while keeping the shell healthy
+  profile      Switch shell profile (full|lite)
+  plugins      Manage Lerp plugins (list, enable, disable, doctor, ...)
+  doctor       Run a read-only health report for the Lerp session
+
+Desktop helpers:
+  monitor      Inspect and switch Hyprland outputs
+  window       Live Hyprland window actions
+  workspace    Manage Hyprland workspaces
+  keybinds     Inspect active keybinds
+  appearance   Toggle Hyprland animations, blur, shadows, gaps and corners
+  a11y         Accessibility controls (high-contrast, reduce-motion, orca)
+  share        Screen and file sharing helpers
+  rice         Inspect or validate the Lerp repository manifest
+  update       Update Lerp components
+  restore      Restore backups created by install.sh
+
+General:
+  version      Show Lerp version
+  help         Show this help
+EOF
+}
+
+usage_config() {
+    cat <<'EOF'
+Usage: lerp config <subcommand> [args...]
+
+  get <section> <key>          Read a live value from the running store
+  set <section> <key> <value>  Write a value through the running store IPC
+  reset <section>              Reset a section to defaults
+  list [section]               Print embedded schema defaults
+  schema                       Print the top-level section/key roster
+  open [page]                  Open Settings at an optional page
+  export [file]                Export live config.json to stdout or file
+  apply <file> [--dry-run]     Apply a declarative JSON config via lerp-config
+EOF
+}
+
+usage_shell() {
+    cat <<'EOF'
+Usage: lerp shell [status|list|use <id> [--no-restart]]
+
+  status                  Show the currently active shell (default)
+  list                    List installed shells
+  use <id> [--no-restart] Switch the active shell
+EOF
+}
+
+usage_theme() {
+    cat <<'EOF'
+Usage: lerp theme <subcommand> [args...]
+
+  dark | light | auto                   Switch shell appearance mode
+  accent <#RRGGBB>                      Set the shell accent colour
+  pack list                             List drop-in theme packs
+  pack apply <name-or-dir> [--dry-run]  Apply a drop-in theme pack
+  list                                  List available colour schemes
+  use <name> [opts...]                  Apply a colour scheme (alias for apply)
+  apply <name> [opts...]                Apply a colour scheme
+  show <name> [--json]                  Inspect a colour scheme
+  current                               Show the currently applied colour scheme
+  validate                              Validate shipped and user colour schemes
+EOF
+}
+
+usage_theme_pack() {
+    cat <<'EOF'
+Usage: lerp theme pack <subcommand> [args...]
+
+  list                                List drop-in theme packs
+  apply <name-or-dir> [--dry-run]     Apply a drop-in theme pack
+
+Searches $XDG_CONFIG_HOME/lerp/themes and $XDG_DATA_HOME/lerp/themes,
+or accepts an explicit pack directory path. A pack may include any
+combination of theme.toml, config.json, and wallpapers/.
+EOF
+}
+
+usage_wallpaper() {
+    cat <<'EOF'
+Usage: lerp wallpaper <subcommand> [args...]
+
+  set <path>                             Apply a still or video wallpaper
+  pair <light-path> <dark-path>          Apply a light/dark wallpaper pair
+  appearance <auto|light|dark|dynamic>   Set wallpaper appearance mode
+  list [dir]                             List wallpapers and detected pairs
+  refresh                                Rescan the wallpaper directory
+  toggle                                 Toggle the wallpaper picker
+EOF
+}
+
+usage_screenshot() {
+    cat <<'EOF'
+Usage: lerp screenshot [region|window|screen]
+
+Capture a screenshot via the running shell (default: region).
+EOF
+}
+
+usage_record() {
+    cat <<'EOF'
+Usage: lerp record [toggle]
+
+Toggle screen recording via the running shell.
+EOF
+}
+
+usage_settings() {
+    cat <<'EOF'
+Usage: lerp settings [page|--toggle|--pane <page>]
+
+Open or toggle the standalone Lerp Settings application.
+EOF
+}
+
+format_json() {
+    if command -v jq >/dev/null 2>&1; then
+        jq -S . "$1"
+    else
+        cat "$1"
+    fi
+}
+
+cmd_config_export() {
+    out_file=''
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h|--help) usage_config; return 0 ;;
+            -*) die "config export: unknown option: $1" 2 ;;
+            *)
+                [ -z "$out_file" ] || die "config export: unexpected argument: $1" 2
+                out_file=$1
+                ;;
+        esac
+        shift
+    done
+
+    if command -v qs >/dev/null 2>&1 && qs -c "$SHELL_NAME" ipc show >/dev/null 2>&1; then
+        qs -c "$SHELL_NAME" ipc call config flush >/dev/null 2>&1 || true
+    fi
+
+    cfg_file=$CONFIG_HOME/lerp/config.json
+    [ -f "$cfg_file" ] || die "config export: file not found: $cfg_file"
+
+    if [ -z "$out_file" ] || [ "$out_file" = "-" ]; then
+        format_json "$cfg_file"
+        return 0
+    fi
+
+    out_dir=$(dirname -- "$out_file")
+    mkdir -p "$out_dir"
+    tmp_out=$(mktemp "$out_dir/.lerp-export.XXXXXX")
+    format_json "$cfg_file" >"$tmp_out" || { rm -f "$tmp_out"; exit 1; }
+    mv -f "$tmp_out" "$out_file"
+}
+
+emit_config_pairs() {
+    file=$1
+    command -v jq >/dev/null 2>&1 || die "config apply requires jq"
+    jq -er '
+        if type != "object" then error("expected top-level JSON object") else . end
+        | to_entries | sort_by(.key)[]
+        | select((.key | startswith("_") | not) and (.value | type == "object"))
+        | .key as $s
+        | .value | to_entries | sort_by(.key)[]
+        | select(.value != null)
+        | ($s + "\t" + .key + "\t" + (
+            if (.value | type) == "string" then .value
+            elif (.value | type) == "object" or (.value | type) == "array" then (.value | tojson)
+            else (.value | tostring)
+            end
+          ))
+    ' "$file"
+}
+
+cmd_config_apply() {
+    dry_run=0
+    in_file=''
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run|-n) dry_run=1 ;;
+            -h|--help) usage_config; return 0 ;;
+            -*) die "config apply: unknown option: $1" 2 ;;
+            *)
+                [ -z "$in_file" ] || die "config apply: unexpected argument: $1" 2
+                in_file=$1
+                ;;
+        esac
+        shift
+    done
+
+    [ -n "$in_file" ] || { usage_config >&2; exit 2; }
+    [ -f "$in_file" ] && [ -r "$in_file" ] || die "config apply: cannot read file: $in_file"
+
+    rows_file=$(mktemp "${TMPDIR:-/tmp}/lerp-apply.XXXXXX")
+    trap 'rm -f "$rows_file"' EXIT HUP INT TERM
+    emit_config_pairs "$in_file" >"$rows_file" || die "config apply: failed to parse $in_file"
+
+    cfg_bin=''
+    if [ "$dry_run" = 0 ]; then
+        cfg_bin=$(find_helper lerp-config) || die "'lerp-config' not found on PATH or in $BIN_DIR" 127
+    fi
+
+    tab=$(printf '\t')
+    count=0
+    while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        section=${row%%"$tab"*}
+        rest=${row#*"$tab"}
+        key=${rest%%"$tab"*}
+        val=${rest#*"$tab"}
+        if [ "$dry_run" = 1 ]; then
+            printf 'dry-run: set %s.%s = %s\n' "$section" "$key" "$val"
+        else
+            "$cfg_bin" set "$section" "$key" "$val"
+        fi
+        count=$((count + 1))
+    done <"$rows_file"
+
+    rm -f "$rows_file"
+    trap - EXIT HUP INT TERM
+
+    if [ "$dry_run" = 1 ]; then
+        printf 'dry-run: %d setting(s) would be applied\n' "$count"
+        return 0
+    fi
+
+    if command -v qs >/dev/null 2>&1 && qs -c "$SHELL_NAME" ipc show >/dev/null 2>&1; then
+        qs -c "$SHELL_NAME" ipc call config flush >/dev/null 2>&1 || true
+    fi
+    printf 'applied %d setting(s)\n' "$count"
+}
+
+cmd_config() {
+    [ $# -ge 1 ] || { usage_config >&2; exit 2; }
+    sub=$1
+    shift
+    case "$sub" in
+        get|set|reset|list|schema|open)
+            delegate lerp-config "$sub" "$@"
+            ;;
+        export)
+            cmd_config_export "$@"
+            ;;
+        apply)
+            cmd_config_apply "$@"
+            ;;
+        -h|--help|help)
+            usage_config
+            ;;
+        *)
+            printf 'lerp config: unknown subcommand: %s\n' "$sub" >&2
+            usage_config >&2
+            exit 2
+            ;;
+    esac
+}
+
+
+cmd_shell() {
+    sub=${1:-status}
+    [ $# -gt 0 ] && shift
+    case "$sub" in
+        status|--status)
+            delegate lerp-shell-select --status "$@"
+            ;;
+        list|--list)
+            delegate lerp-shell-select --list "$@"
+            ;;
+        use)
+            [ $# -ge 1 ] || { usage_shell >&2; exit 2; }
+            delegate lerp-shell-select "$@"
+            ;;
+        -h|--help|help)
+            usage_shell
+            ;;
+        *)
+            printf 'lerp shell: unknown subcommand: %s\n' "$sub" >&2
+            usage_shell >&2
+            exit 2
+            ;;
+    esac
+}
+
+
+is_valid_hex() {
+    case "$1" in
+        '#'[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+is_valid_appearance() {
+    case "$1" in
+        dark|light|auto) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+apply_theme_appearance() {
+    mode=$1
+    cfg_bin=$(find_helper lerp-config) || die "'lerp-config' not found on PATH or in $BIN_DIR" 127
+    "$cfg_bin" set bar appearanceMode "$mode"
+    case "$mode" in
+        dark) "$cfg_bin" set bar darkMode true ;;
+        light) "$cfg_bin" set bar darkMode false ;;
+    esac
+    if command -v qs >/dev/null 2>&1 && qs -c "$SHELL_NAME" ipc show >/dev/null 2>&1; then
+        qs -c "$SHELL_NAME" ipc call appearance set "$mode" >/dev/null 2>&1 || true
+    fi
+    printf 'theme: appearance=%s\n' "$mode"
+}
+
+apply_theme_accent() {
+    hex=$1
+    cfg_bin=$(find_helper lerp-config) || die "'lerp-config' not found on PATH or in $BIN_DIR" 127
+    "$cfg_bin" set bar accent "$hex"
+    printf 'theme: accent=%s\n' "$hex"
+}
+
+theme_toml_get() {
+    lerp_toml_get "$1" "$2" '' theme
+}
+
+is_theme_pack_dir() {
+    d=$1
+    [ -d "$d" ] || return 1
+    [ -f "$d/theme.toml" ] || [ -f "$d/config.json" ] || [ -d "$d/wallpapers" ]
+}
+
+resolve_theme_pack_dir() {
+    target=$1
+    case "$target" in
+        ~/*|~|/*|*/*|.|..)
+            p=$(resolve_path "$target")
+            [ -d "$p" ] || die "theme pack apply: directory not found: $target" 1
+            printf '%s' "${p%/}"
+            return 0
+            ;;
+    esac
+    if [ -d "$CONFIG_HOME/lerp/themes/$target" ]; then
+        printf '%s' "$CONFIG_HOME/lerp/themes/$target"
+        return 0
+    fi
+    if [ -d "$DATA_HOME/lerp/themes/$target" ]; then
+        printf '%s' "$DATA_HOME/lerp/themes/$target"
+        return 0
+    fi
+    if [ -d "$target" ]; then
+        p=$(resolve_path "$target")
+        printf '%s' "${p%/}"
+        return 0
+    fi
+    die "theme pack apply: pack not found: $target" 1
+}
+
+# Scan wallpapers under <dir> (maxdepth <depth>) and pair light/dark or day/night stems.
+# mode=pack prints either "pair\t<light>\t<dark>" or "single\t<path>".
+# mode=list prints human-readable "pair ..." / "file ..." rows.
+scan_wallpapers() {
+    wp_dir=$1
+    wp_depth=$2
+    wp_mode=$3
+    [ -d "$wp_dir" ] || return 1
+    wp_files=$(find -L "$wp_dir" -maxdepth "$wp_depth" -type f 2>/dev/null |
+        grep -iE '\.(jpe?g|png|webp|bmp|gif|mp4|webm|mkv|mov|m4v)$' |
+        sort || true)
+    [ -n "$wp_files" ] || return 1
+    printf '%s\n' "$wp_files" | awk -v mode="$wp_mode" '
+        function split_path(p,   i) {
+            i = length(p)
+            while (i > 0 && substr(p, i, 1) != "/") i--
+            cur_dir = (i > 0) ? substr(p, 1, i - 1) : "."
+            cur_base = substr(p, i + 1)
+        }
+        function strip_ext(b,   i) {
+            i = length(b)
+            while (i > 1 && substr(b, i, 1) != ".") i--
+            return (i > 1 && substr(b, i, 1) == ".") ? substr(b, 1, i - 1) : b
+        }
+        {
+            n++
+            paths[n] = $0
+            split_path($0)
+            stem = strip_ext(cur_base)
+            stems[n] = stem
+            lstem = tolower(stem)
+            role = ""
+            pkey[n] = ""
+            plabel[n] = stem
+
+            if (lstem ~ /[-_ ]light$/) {
+                role = "light"
+                pkey[n] = "ld:" cur_dir "/" substr(lstem, 1, length(lstem) - 5)
+                plabel[n] = substr(stem, 1, length(stem) - 6)
+            } else if (lstem ~ /[-_ ]dark$/) {
+                role = "dark"
+                pkey[n] = "ld:" cur_dir "/" substr(lstem, 1, length(lstem) - 4)
+                plabel[n] = substr(stem, 1, length(stem) - 5)
+            } else if (lstem ~ /[-_ ]day$/) {
+                role = "light"
+                pkey[n] = "dn:" cur_dir "/" substr(lstem, 1, length(lstem) - 3)
+                plabel[n] = substr(stem, 1, length(stem) - 4)
+            } else if (lstem ~ /[-_ ]night$/) {
+                role = "dark"
+                pkey[n] = "dn:" cur_dir "/" substr(lstem, 1, length(lstem) - 5)
+                plabel[n] = substr(stem, 1, length(stem) - 6)
+            } else if (mode == "pack" && (lstem == "light" || lstem == "day")) {
+                role = "light"
+            } else if (mode == "pack" && (lstem == "dark" || lstem == "night")) {
+                role = "dark"
+            }
+
+            if (role == "light") {
+                if (first_light == "") first_light = $0
+                if (pkey[n] != "" && !(pkey[n] in pair_light)) pair_light[pkey[n]] = $0
+            } else if (role == "dark") {
+                if (first_dark == "") first_dark = $0
+                if (pkey[n] != "" && !(pkey[n] in pair_dark)) pair_dark[pkey[n]] = $0
+            }
+        }
+        END {
+            if (mode == "pack") {
+                for (i = 1; i <= n; i++) {
+                    k = pkey[i]
+                    if (k != "" && (k in pair_light) && (k in pair_dark)) {
+                        printf "pair\t%s\t%s\n", pair_light[k], pair_dark[k]
+                        exit 0
+                    }
+                }
+                if (first_light != "" && first_dark != "") {
+                    printf "pair\t%s\t%s\n", first_light, first_dark
+                    exit 0
+                }
+                if (n >= 1) printf "single\t%s\n", paths[1]
+                exit 0
+            }
+            for (i = 1; i <= n; i++) {
+                k = pkey[i]
+                if (k != "" && (k in pair_light) && (k in pair_dark)) {
+                    if (!(k in printed)) {
+                        printed[k] = 1
+                        printf "pair  %-24s  light=%s  dark=%s\n", plabel[i], pair_light[k], pair_dark[k]
+                    }
+                } else {
+                    printf "file  %-24s  %s\n", stems[i], paths[i]
+                }
+            }
+        }
+    '
+}
+
+detect_pack_wallpaper() {
+    scan_wallpapers "$1" 2 pack || true
+}
+
+cmd_theme_pack_list() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h|--help) usage_theme_pack; return 0 ;;
+            *) die "theme pack list: unexpected argument: $1" 2 ;;
+        esac
+    done
+
+    tab=$(printf '\t')
+    raw_list=''
+    seen_ids="$tab"
+    for origin_root in "user:$CONFIG_HOME/lerp/themes" "data:$DATA_HOME/lerp/themes"; do
+        origin=${origin_root%%:*}
+        root=${origin_root#*:}
+        [ -d "$root" ] || continue
+        for entry in "$root"/*; do
+            [ -d "$entry" ] || continue
+            id=$(basename -- "$entry")
+            case "$id" in
+                .*) continue ;;
+            esac
+            is_theme_pack_dir "$entry" || continue
+            case "$seen_ids" in
+                *"$tab$id$tab"*) continue ;;
+            esac
+            seen_ids="${seen_ids}${id}${tab}"
+            name=$(theme_toml_get "$entry/theme.toml" name 2>/dev/null || true)
+            [ -n "$name" ] || name=$id
+            desc=$(theme_toml_get "$entry/theme.toml" description 2>/dev/null || true)
+            parts=''
+            [ -f "$entry/theme.toml" ] && parts="${parts:+$parts,}theme"
+            [ -f "$entry/config.json" ] && parts="${parts:+$parts,}config"
+            [ -d "$entry/wallpapers" ] && parts="${parts:+$parts,}wallpapers"
+            line=$(printf '%s\t%s\t%s\t%s\t%s' "$id" "$name" "$origin" "$parts" "$desc")
+            raw_list="${raw_list:+$raw_list
+}$line"
+        done
+    done
+
+    if [ -z "$raw_list" ]; then
+        printf 'no theme packs found\n'
+        return 0
+    fi
+
+    printf '%s\n' "$raw_list" | sort -t "$tab" -k1,1 | awk -F '\t' '{
+        if ($5 != "")
+            printf "%-18s  %-22s  %-4s  [%s]  %s\n", $1, $2, $3, $4, $5
+        else
+            printf "%-18s  %-22s  %-4s  [%s]\n", $1, $2, $3, $4
+    }'
+}
+
+cmd_theme_pack_apply() {
+    dry_run=0
+    target=''
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run|-n) dry_run=1 ;;
+            -h|--help) usage_theme_pack; return 0 ;;
+            -*) die "theme pack apply: unknown option: $1" 2 ;;
+            *)
+                [ -z "$target" ] || die "theme pack apply: unexpected argument: $1" 2
+                target=$1
+                ;;
+        esac
+        shift
+    done
+
+    [ -n "$target" ] || { usage_theme_pack >&2; exit 2; }
+    pack_dir=$(resolve_theme_pack_dir "$target")
+    is_theme_pack_dir "$pack_dir" ||
+        die "theme pack apply: '$pack_dir' contains no theme.toml, config.json, or wallpapers/" 1
+
+    pack_name=$(basename -- "$pack_dir")
+    pack_appearance=''
+    pack_accent=''
+    if [ -f "$pack_dir/theme.toml" ]; then
+        toml_name=$(theme_toml_get "$pack_dir/theme.toml" name 2>/dev/null || true)
+        [ -n "$toml_name" ] && pack_name=$toml_name
+        pack_appearance=$(theme_toml_get "$pack_dir/theme.toml" appearance 2>/dev/null || true)
+        pack_accent=$(theme_toml_get "$pack_dir/theme.toml" accent 2>/dev/null || true)
+        if [ -n "$pack_appearance" ] && ! is_valid_appearance "$pack_appearance"; then
+            die "theme pack apply: invalid appearance '$pack_appearance' in theme.toml (expected dark|light|auto)" 2
+        fi
+        if [ -n "$pack_accent" ] && ! is_valid_hex "$pack_accent"; then
+            die "theme pack apply: invalid accent '$pack_accent' in theme.toml (expected #RRGGBB)" 2
+        fi
+    fi
+
+    if [ -f "$pack_dir/config.json" ] && [ ! -r "$pack_dir/config.json" ]; then
+        die "theme pack apply: cannot read $pack_dir/config.json" 1
+    fi
+
+    wp_line=''
+    if [ -d "$pack_dir/wallpapers" ]; then
+        wp_line=$(detect_pack_wallpaper "$pack_dir/wallpapers")
+    fi
+
+    if [ "$dry_run" = 1 ]; then
+        printf "dry-run: theme pack '%s' (%s)\n" "$pack_name" "$pack_dir"
+        [ -n "$pack_appearance" ] && printf 'dry-run: theme %s\n' "$pack_appearance"
+        [ -n "$pack_accent" ] && printf 'dry-run: theme accent %s\n' "$pack_accent"
+        if [ -f "$pack_dir/config.json" ]; then
+            cmd_config_apply --dry-run "$pack_dir/config.json"
+        fi
+        if [ -n "$wp_line" ]; then
+            tab=$(printf '\t')
+            wp_kind=${wp_line%%"$tab"*}
+            wp_rest=${wp_line#*"$tab"}
+            if [ "$wp_kind" = "pair" ]; then
+                wp_light=${wp_rest%%"$tab"*}
+                wp_dark=${wp_rest#*"$tab"}
+                printf 'dry-run: wallpaper pair %s %s\n' "$wp_light" "$wp_dark"
+            else
+                printf 'dry-run: wallpaper set %s\n' "$wp_rest"
+            fi
+        fi
+        printf 'dry-run: no changes applied\n'
+        return 0
+    fi
+
+    if [ -n "$pack_appearance" ]; then
+        apply_theme_appearance "$pack_appearance"
+    fi
+    if [ -n "$pack_accent" ]; then
+        apply_theme_accent "$pack_accent"
+    fi
+    if [ -f "$pack_dir/config.json" ]; then
+        cmd_config_apply "$pack_dir/config.json"
+    fi
+    if [ -n "$wp_line" ]; then
+        tab=$(printf '\t')
+        wp_kind=${wp_line%%"$tab"*}
+        wp_rest=${wp_line#*"$tab"}
+        if [ "$wp_kind" = "pair" ]; then
+            wp_light=${wp_rest%%"$tab"*}
+            wp_dark=${wp_rest#*"$tab"}
+            cmd_wallpaper pair "$wp_light" "$wp_dark"
+        else
+            cmd_wallpaper set "$wp_rest"
+        fi
+    fi
+    printf "theme pack: applied '%s' (%s)\n" "$pack_name" "$pack_dir"
+}
+
+cmd_theme_pack() {
+    [ $# -ge 1 ] || { usage_theme_pack >&2; exit 2; }
+    sub=$1
+    shift
+    case "$sub" in
+        list)
+            cmd_theme_pack_list "$@"
+            ;;
+        apply)
+            cmd_theme_pack_apply "$@"
+            ;;
+        -h|--help|help)
+            usage_theme_pack
+            ;;
+        *)
+            printf 'lerp theme pack: unknown subcommand: %s\n' "$sub" >&2
+            usage_theme_pack >&2
+            exit 2
+            ;;
+    esac
+}
+
+cmd_theme() {
+    [ $# -ge 1 ] || { usage_theme >&2; exit 2; }
+    sub=$1
+    shift
+    case "$sub" in
+        dark|light|auto)
+            [ $# -eq 0 ] || { usage_theme >&2; exit 2; }
+            apply_theme_appearance "$sub"
+            ;;
+        accent)
+            [ $# -eq 1 ] || { usage_theme >&2; exit 2; }
+            hex=$1
+            is_valid_hex "$hex" || die "theme accent: invalid hex colour '$hex' (expected #RRGGBB)" 2
+            apply_theme_accent "$hex"
+            ;;
+        pack)
+            cmd_theme_pack "$@"
+            ;;
+        use)
+            [ $# -ge 1 ] || { usage_theme >&2; exit 2; }
+            delegate lerp-theme apply "$@"
+            ;;
+        -h|--help|help)
+            usage_theme
+            ;;
+        *)
+            delegate lerp-theme "$sub" "$@"
+            ;;
+    esac
+}
+
+
+resolve_path() {
+    p=$1
+    case "$p" in
+        ~/*) p="$HOME/${p#~/}" ;;
+        ~) p=$HOME ;;
+    esac
+    case "$p" in
+        /*) printf '%s' "$p" ;;
+        *)
+            if [ -e "$p" ] && command -v readlink >/dev/null 2>&1; then
+                readlink -f -- "$p" 2>/dev/null || printf '%s/%s' "$PWD" "$p"
+            else
+                printf '%s/%s' "$PWD" "$p"
+            fi
+            ;;
+    esac
+}
+
+resolve_wallpaper_dir() {
+    dir=${1:-}
+    if [ -z "$dir" ] && command -v qs >/dev/null 2>&1 && qs -c "$SHELL_NAME" ipc show >/dev/null 2>&1; then
+        ipc_val=$(qs -c "$SHELL_NAME" ipc call config get bar wallpaperDir 2>/dev/null) || ipc_val=''
+        case "$ipc_val" in
+            ""|"Not ready"*|"Target not found"*|"Function not found"*) ipc_val='' ;;
+        esac
+        dir=$ipc_val
+    fi
+    if [ -z "$dir" ] && [ -f "$CONFIG_HOME/lerp/config.json" ] && command -v jq >/dev/null 2>&1; then
+        dir=$(jq -r '.bar.wallpaperDir // ""' "$CONFIG_HOME/lerp/config.json" 2>/dev/null || true)
+    fi
+    [ -n "$dir" ] || dir="$HOME/Pictures/Wallpapers"
+    case "$dir" in
+        ~/*) dir="$HOME/${dir#~/}" ;;
+        ~) dir=$HOME ;;
+    esac
+    printf '%s' "${dir%/}"
+}
+
+cmd_wallpaper_list() {
+    [ $# -le 1 ] || { usage_wallpaper >&2; exit 2; }
+    dir=$(resolve_wallpaper_dir "${1:-}")
+    if [ ! -d "$dir" ]; then
+        printf 'no wallpaper directory at %s\n' "$dir"
+        return 0
+    fi
+    if ! scan_wallpapers "$dir" 3 list; then
+        printf 'no wallpapers found in %s\n' "$dir"
+    fi
+}
+
+cmd_wallpaper() {
+    [ $# -ge 1 ] || { usage_wallpaper >&2; exit 2; }
+    sub=$1
+    shift
+    case "$sub" in
+        set)
+            [ $# -eq 1 ] || { usage_wallpaper >&2; exit 2; }
+            p=$(resolve_path "$1")
+            qs_ipc wallpapers set "$p"
+            ;;
+        pair)
+            [ $# -eq 2 ] || { usage_wallpaper >&2; exit 2; }
+            lp=$(resolve_path "$1")
+            dp=$(resolve_path "$2")
+            qs_ipc wallpapers setPair "$lp" "$dp"
+            ;;
+        appearance)
+            [ $# -eq 1 ] || { usage_wallpaper >&2; exit 2; }
+            case "$1" in
+                auto|light|dark|dynamic) ;;
+                *) die "wallpaper appearance: invalid mode '$1' (expected auto|light|dark|dynamic)" 2 ;;
+            esac
+            qs_ipc wallpapers appearance "$1"
+            ;;
+        list)
+            cmd_wallpaper_list "$@"
+            ;;
+        refresh|toggle|open|close)
+            [ $# -eq 0 ] || { usage_wallpaper >&2; exit 2; }
+            qs_ipc wallpapers "$sub"
+            ;;
+        -h|--help|help)
+            usage_wallpaper
+            ;;
+        *)
+            printf 'lerp wallpaper: unknown subcommand: %s\n' "$sub" >&2
+            usage_wallpaper >&2
+            exit 2
+            ;;
+    esac
+}
+
+
+cmd_screenshot() {
+    mode=${1:-region}
+    [ $# -le 1 ] || { usage_screenshot >&2; exit 2; }
+    case "$mode" in
+        region|window|screen)
+            qs_ipc screenshot "$mode"
+            ;;
+        -h|--help|help)
+            usage_screenshot
+            ;;
+        *)
+            printf 'lerp screenshot: unknown mode: %s\n' "$mode" >&2
+            usage_screenshot >&2
+            exit 2
+            ;;
+    esac
+}
+
+cmd_record() {
+    action=${1:-toggle}
+    [ $# -le 1 ] || { usage_record >&2; exit 2; }
+    case "$action" in
+        toggle)
+            need_shell
+            ipc_list=$(qs -c "$SHELL_NAME" ipc show 2>/dev/null || true)
+            if printf '%s\n' "$ipc_list" | grep -q 'target record$'; then
+                qs -c "$SHELL_NAME" ipc call record toggle
+            else
+                qs -c "$SHELL_NAME" ipc call bar record
+            fi
+            ;;
+        -h|--help|help)
+            usage_record
+            ;;
+        *)
+            printf 'lerp record: unknown subcommand: %s\n' "$action" >&2
+            usage_record >&2
+            exit 2
+            ;;
+    esac
+}
+
+cmd_settings() {
+    case "${1:-}" in
+        "")
+            delegate lerp-settings
+            ;;
+        -h|--help|help)
+            usage_settings
+            ;;
+        toggle|--toggle)
+            shift
+            delegate lerp-settings --toggle "$@"
+            ;;
+        --pane|-p)
+            delegate lerp-settings "$@"
+            ;;
+        -*)
+            delegate lerp-settings "$@"
+            ;;
+        *)
+            page=$1
+            shift
+            delegate lerp-settings --pane "$page" "$@"
+            ;;
+    esac
+}
+
+run_doctor_tool() {
+    label=$1
+    shift
+    printf '== %s ==\n' "$label"
+    if out=$("$@" 2>&1); then
+        [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/  /'
+    else
+        [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/  /'
+        issues=$((issues + 1))
+    fi
+}
+
+cmd_doctor() {
+    case "${1:-}" in
+        -h|--help|help)
+            printf 'Usage: lerp doctor\n\nRun a read-only health check for the Lerp session.\n'
+            return 0
+            ;;
+        "") ;;
+        *)
+            die "doctor: unexpected argument: $1" 2
+            ;;
+    esac
+    issues=0
+
+    printf '== shell ==\n'
+    if sel_bin=$(find_helper lerp-shell-select 2>/dev/null); then
+        "$sel_bin" --status | sed 's/^/  /'
+    else
+        printf '  lerp-shell-select not found\n'
+    fi
+
+    printf '== runtime ==\n'
+    if command -v qs >/dev/null 2>&1; then
+        if qs -c "$SHELL_NAME" ipc show >/dev/null 2>&1; then
+            printf '  quickshell: running (%s)\n' "$SHELL_NAME"
+        else
+            printf '  quickshell: installed (not running)\n'
+        fi
+    else
+        printf '  quickshell: not installed\n'
+    fi
+
+    hypr_live=0
+    if command -v hyprctl >/dev/null 2>&1; then
+        if hyprctl version >/dev/null 2>&1; then
+            hypr_live=1
+            printf '  hyprland:   running\n'
+        else
+            printf '  hyprland:   installed (IPC not reachable)\n'
+        fi
+    else
+        printf '  hyprland:   not installed\n'
+    fi
+
+    for portal in xdg-desktop-portal xdg-desktop-portal-hyprland lerp-portal-globalshortcuts; do
+        if command -v pgrep >/dev/null 2>&1 && pgrep -f "$portal" >/dev/null 2>&1; then
+            printf '  %-28s running\n' "$portal:"
+        elif command -v "$portal" >/dev/null 2>&1 || [ -x "/usr/lib/$portal" ]; then
+            printf '  %-28s installed (not running)\n' "$portal:"
+        else
+            printf '  %-28s not found\n' "$portal:"
+        fi
+    done
+
+    printf '== symlinks ==\n'
+    broken=0
+    for check_dir in "$CONFIG_HOME/quickshell" "$DATA_HOME/lerp/qml"; do
+        [ -d "$check_dir" ] || continue
+        for entry in "$check_dir"/*; do
+            [ -L "$entry" ] || continue
+            if [ ! -e "$entry" ]; then
+                printf '  broken: %s -> %s\n' "$entry" "$(readlink -- "$entry" 2>/dev/null || true)"
+                broken=$((broken + 1))
+                issues=$((issues + 1))
+            fi
+        done
+    done
+    if [ "$broken" = 0 ]; then
+        printf '  ok (no broken shell or QML symlinks)\n'
+    fi
+
+    if plugin_bin=$(find_helper lerp-plugin 2>/dev/null); then
+        run_doctor_tool plugins "$plugin_bin" doctor
+    fi
+
+    if win_bin=$(find_helper lerp-window-doctor 2>/dev/null); then
+        if [ "$hypr_live" = 1 ]; then
+            run_doctor_tool windows "$win_bin"
+        else
+            printf '== windows ==\n  skipped (Hyprland IPC not reachable)\n'
+        fi
+    fi
+
+    if [ "$issues" = 0 ]; then
+        printf 'doctor: ok\n'
+    else
+        printf 'doctor: %d issue(s) found\n' "$issues" >&2
+        return 1
+    fi
+}
+
+
+if [ $# -eq 0 ]; then
+    usage
+    exit 0
+fi
+
+cmd=$1
+shift
+
+case "$cmd" in
+    help|-h|--help)
+        usage
+        ;;
+    version|-v|--version)
+        printf 'lerp %s\n' "$(lerp_version)"
+        ;;
+    config)
+        cmd_config "$@"
+        ;;
+    shell)
+        cmd_shell "$@"
+        ;;
+    theme)
+        cmd_theme "$@"
+        ;;
+    wallpaper)
+        cmd_wallpaper "$@"
+        ;;
+    screenshot)
+        cmd_screenshot "$@"
+        ;;
+    record)
+        cmd_record "$@"
+        ;;
+    settings)
+        cmd_settings "$@"
+        ;;
+    reload)
+        delegate lerp-reload "$@"
+        ;;
+    profile)
+        delegate lerp-profile "$@"
+        ;;
+    plugins|plugin)
+        delegate lerp-plugin "$@"
+        ;;
+    doctor)
+        cmd_doctor "$@"
+        ;;
+    monitor|window|workspace|keybinds|appearance|a11y|share|rice|update|restore)
+        delegate "lerp-$cmd" "$@"
+        ;;
+    *)
+        printf 'lerp: unknown command: %s\n' "$cmd" >&2
+        printf "Run 'lerp --help' for usage.\n" >&2
+        exit 2
+        ;;
+esac
