@@ -1,0 +1,95 @@
+#!/bin/sh
+# Launch, raise, or toggle the standalone LerpSettings app.
+set -eu
+
+pane=""
+mode="open"
+case "${1:-}" in
+    --pane|-p) pane="${2:-}"; shift 2 ;;
+    --toggle) mode="toggle"; shift ;;
+esac
+
+warn() {
+    printf '%s\n' "lerp-settings: warning: $1" >&2
+}
+
+# Keep in sync with `//@ pragma AppId` in LerpSettings/shell.qml and the desktop entry.
+APP_ID="org.lerp.Settings"
+DESKTOP_ID="$APP_ID.desktop"
+QS_APP_ID="$APP_ID"
+export QS_APP_ID
+
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+case "$0" in
+    */*) _self_dir=$(CDPATH='' cd -- "${0%/*}" && pwd) ;;
+    *) _self_dir=$PWD ;;
+esac
+for _c in \
+    "$DATA/lerp/lib/lerp-common.sh" \
+    "$(CDPATH='' cd -- "$_self_dir/.." 2>/dev/null && pwd)/lib/lerp-common.sh"; do
+    if [ -r "$_c" ]; then
+        # shellcheck source=/dev/null
+        . "$_c"
+        break
+    fi
+done
+
+# Warn rather than abort if the portal desktop entry is missing or mismatched.
+portal_dirs="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+entry=""
+old_ifs=$IFS
+IFS=:
+for dir in "$DATA/applications" $portal_dirs; do
+    [ -n "$dir" ] || continue
+    if [ -f "$dir/$DESKTOP_ID" ]; then
+        entry="$dir/$DESKTOP_ID"
+        break
+    fi
+done
+IFS=$old_ifs
+if [ -z "$entry" ]; then
+    warn "$DESKTOP_ID is not installed; the desktop portal cannot resolve $APP_ID"
+else
+    wmclass=$(sed -n 's/^StartupWMClass=//p' "$entry" | head -n 1)
+    if [ -n "$wmclass" ] && [ "$wmclass" != "$APP_ID" ]; then
+        warn "$entry sets StartupWMClass=$wmclass, expected $APP_ID"
+    fi
+    # xdg-desktop-portal resolves Exec with a minimal PATH (no $XDG_BIN_HOME).
+    exec_line=$(sed -n 's/^Exec=//p' "$entry" | head -n 1)
+    exec_prog=${exec_line%% *}
+    if [ -n "$exec_prog" ] \
+       && ! PATH=/usr/local/bin:/usr/bin command -v "$exec_prog" >/dev/null 2>&1; then
+        warn "$entry starts with '$exec_prog', which the portal PATH cannot resolve"
+    fi
+fi
+
+lerp_link_ui "$CONF/quickshell/Lerp/ui" "$DATA/lerp/qml" 0 2>/dev/null || true
+QML_IMPORT_PATH="$DATA/lerp/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+export QML_IMPORT_PATH
+LERP_SETTINGS_READ_ONLY=1
+export LERP_SETTINGS_READ_ONLY
+
+# Adopt the live Hyprland socket if launched from a stale environment.
+if command -v hyprctl >/dev/null 2>&1 && ! hyprctl version >/dev/null 2>&1; then
+    if _sig=$(lerp_find_hypr_sig); then
+        HYPRLAND_INSTANCE_SIGNATURE="$_sig"
+        export HYPRLAND_INSTANCE_SIGNATURE
+    fi
+fi
+
+if qs -c LerpSettings ipc show >/dev/null 2>&1; then
+    if [ "$mode" = "toggle" ]; then
+        qs -c LerpSettings ipc call settingsapp toggle >/dev/null
+    elif [ -n "$pane" ]; then
+        qs -c LerpSettings ipc call settingsapp pane "$pane" >/dev/null
+    else
+        qs -c LerpSettings ipc call settingsapp open >/dev/null
+    fi
+    exit 0
+fi
+if [ -n "$pane" ]; then
+    LERP_SETTINGS_PANE="$pane" exec qs -c LerpSettings
+fi
+exec qs -c LerpSettings

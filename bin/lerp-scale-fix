@@ -1,0 +1,62 @@
+#!/bin/sh
+# Re-apply mode/position/scale on fractional-scale outputs after monitor setup.
+# Usage: lerp-scale-fix [--nudge]
+set -e
+
+[ "${LERP_NO_SCALE_FIX:-}" = 1 ] && exit 0
+command -v hyprctl >/dev/null 2>&1 || exit 0
+
+flavour=plain
+if [ "${1:-}" = --nudge ]; then
+    flavour=nudge
+fi
+
+delay=${LERP_SCALE_FIX_DELAY:-2}
+log_area=${XDG_STATE_HOME:-$HOME/.local/state}/lerp
+log_file=$log_area/scale-fix.log
+mkdir -p "$log_area" 2>/dev/null || :
+
+note() {
+    stamp=$(date '+%F %T') || stamp=
+    printf '%s %s\n' "$stamp" "$*" >>"$log_file" 2>/dev/null || :
+}
+
+push() {
+    hyprctl eval "hl.monitor({ output = \"$1\", mode = \"$2\", position = \"$3\", scale = $4 })" \
+        >/dev/null 2>&1 || :
+}
+
+ticks=0
+while [ "$ticks" -lt 60 ]; do
+    hyprctl monitors -j >/dev/null 2>&1 && break
+    sleep 0.25
+    ticks=$((ticks + 1))
+done
+
+sleep "$delay"
+
+fractional=$(hyprctl monitors -j | jq -r '
+    .[]
+    | .scale as $live
+    | select((($live - ($live | round)) | fabs) >= 0.001)
+    | "\(.name)\t\(.width)x\(.height)@\(((.refreshRate * 100 | round) / 100))\t\(.x)x\(.y)\t\($live)"
+')
+
+if [ -z "$fractional" ]; then
+    note "nothing to do (no fractional outputs)"
+    exit 0
+fi
+
+sep=$(printf '\t')
+while IFS="$sep" read -r output mode position scale; do
+    if [ "$flavour" = nudge ]; then
+        lift=$(awk -v v="$scale" 'BEGIN { printf "%.2f\n", v + 0.05 }')
+        push "$output" "$mode" "$position" "$lift"
+        sleep 0.15
+    fi
+    push "$output" "$mode" "$position" "$scale"
+    note "re-applied $output $mode $position scale $scale ($flavour)"
+    sleep 0.15
+done <<EOF
+$fractional
+EOF

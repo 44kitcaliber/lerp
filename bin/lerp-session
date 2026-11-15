@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-session [--dry-run]
+
+Start a Lerp Wayland session via uwsm if available, falling back to Hyprland.
+
+Options:
+  --dry-run    Print planned launch commands and exit
+  -h, --help   Show this help message
+
+See docs/session.md for session setup details.
+EOF
+}
+
+dry_run=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --dry-run)
+            dry_run=1
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'lerp-session: unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+if [ "$dry_run" -eq 1 ]; then
+    printf 'would: uwsm start -e -D Hyprland hyprland.desktop\n'
+    printf 'fallback: exec Hyprland\n'
+    exit 0
+fi
+
+if command -v uwsm >/dev/null 2>&1; then
+    uwsm start -e -D Hyprland hyprland.desktop || exec Hyprland
+    exit 0
+fi
+
+if ! command -v Hyprland >/dev/null 2>&1; then
+    printf 'lerp-session: neither uwsm nor Hyprland was found in PATH\n' >&2
+    exit 127
+fi
+
+exec Hyprland

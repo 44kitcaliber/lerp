@@ -1,0 +1,163 @@
+#!/bin/sh
+# Stop the Lerp shell, reload Hyprland, and start the shell again.
+# A bare hyprctl reload while the shell runs can break its Wayland connection.
+set -eu
+
+usage() {
+    echo "usage: lerp-reload [--dry-run] [--full]" >&2
+    exit 2
+}
+
+dry_run=0
+full=0
+for arg in "$@"; do
+    case $arg in
+        --dry-run) dry_run=1 ;;
+        --full) full=1 ;;
+        *) usage ;;
+    esac
+done
+
+name=${LERP_NAME:-Lerp}
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/lerp
+log=$state_dir/reload.log
+bin_home=${XDG_BIN_HOME:-$HOME/.local/bin}
+data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+reload_failed=0
+
+case "$0" in
+    */*) _self_dir=$(CDPATH='' cd -- "${0%/*}" && pwd) ;;
+    *) _self_dir=$PWD ;;
+esac
+for _c in \
+    "$data_home/lerp/lib/lerp-common.sh" \
+    "$(CDPATH='' cd -- "$_self_dir/.." 2>/dev/null && pwd)/lib/lerp-common.sh"; do
+    if [ -r "$_c" ]; then
+        # shellcheck source=/dev/null
+        . "$_c"
+        break
+    fi
+done
+
+say() {
+    printf '%s\n' "$*"
+    printf '%s %s\n' "$(date '+%F %T')" "$*" 2>/dev/null >>"$log" || :
+}
+
+if [ "$dry_run" = 1 ]; then
+    action='hyprctl reload config-only'
+    if [ "$full" = 1 ]; then
+        action='hyprctl reload'
+    fi
+    say "lerp-reload: would stop the $name shell, run $action, and start it again"
+    exit 0
+fi
+
+uid=$(id -u)
+shell_re="(^|/)(qs|quickshell)( .*)? (-c|--config) $name( |\$)"
+supervisor_re='(^|/)lerp-start( |$)'
+
+# Print the pids matching an ERE; empty output when none match.
+match_pids() {
+    pgrep -u "$uid" -f "$1" 2>/dev/null || :
+}
+
+# Poll until no process matches $1; $2 is the number of 0.1 s waits allowed.
+wait_pids_gone() {
+    waits=0
+    while [ -n "$(match_pids "$1")" ]; do
+        if [ "$waits" -ge "$2" ]; then
+            return 1
+        fi
+        sleep 0.1
+        waits=$((waits + 1))
+    done
+    return 0
+}
+
+stop_matching() {
+    re=$1
+    label=$2
+    pids=$(match_pids "$re")
+    [ -n "$pids" ] || return 0
+
+    say "lerp-reload: stopping the $label"
+    for pid in $pids; do
+        kill -TERM "$pid" 2>/dev/null || :
+    done
+    if wait_pids_gone "$re" 30; then
+        return 0
+    fi
+
+    pids=$(match_pids "$re")
+    [ -n "$pids" ] || return 0
+    say "lerp-reload: $label did not stop; killing it"
+    for pid in $pids; do
+        kill -KILL "$pid" 2>/dev/null || :
+    done
+    wait_pids_gone "$re" 10
+}
+
+# Fall back to a live Hyprland socket if the inherited signature is stale.
+ensure_hyprland_ipc() {
+    hyprctl version >/dev/null 2>&1 && return 0
+
+    runtime=${XDG_RUNTIME_DIR:-/run/user/$uid}
+    if ! found=$(lerp_find_hypr_sig "$runtime"); then
+        say "lerp-reload: Hyprland IPC is not reachable (no live socket under $runtime/hypr)"
+        exit 1
+    fi
+
+    export HYPRLAND_INSTANCE_SIGNATURE="$found"
+    say "lerp-reload: using live Hyprland instance $found"
+}
+
+reload_hyprland() {
+    if [ "$full" = 1 ]; then
+        say "lerp-reload: reloading Hyprland"
+        hyprctl reload >/dev/null 2>&1 && return 0
+    else
+        say "lerp-reload: reloading Hyprland (config only)"
+        hyprctl reload config-only >/dev/null 2>&1 && return 0
+    fi
+    say "lerp-reload: Hyprland reload failed; restarting the shell"
+    reload_failed=1
+}
+
+launch_shell() {
+    trap - EXIT
+    launcher=$bin_home/lerp-start
+    if [ ! -f "$launcher" ]; then
+        say "lerp-reload: shell launcher not found: $launcher"
+        return 1
+    fi
+    lerp_start_detached sh "$launcher" "$name"
+    sleep 1
+}
+
+relaunch_on_exit() {
+    rc=$?
+    trap - EXIT
+    if [ -f "$bin_home/lerp-start" ]; then
+        launch_shell || :
+    fi
+    exit "$rc"
+}
+
+ensure_hyprland_ipc
+trap relaunch_on_exit EXIT
+# Stop the supervisor first so it cannot respawn the shell.
+stop_matching "$supervisor_re" supervisor ||
+    say "lerp-reload: supervisor is still running; continuing"
+if ! stop_matching "$shell_re" shell; then
+    say "lerp-reload: shell is still running; reload cancelled"
+    exit 1
+fi
+reload_hyprland
+sleep 0.5
+launch_shell
+
+if [ "$reload_failed" = 1 ]; then
+    exit 1
+fi
+say "lerp-reload: done"

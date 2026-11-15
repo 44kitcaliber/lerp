@@ -1,0 +1,282 @@
+#!/bin/sh
+# Select the active Lerp Quickshell presentation by managing the
+# $XDG_CONFIG_HOME/quickshell/Lerp and $XDG_DATA_HOME/lerp/qml/UI symlinks.
+set -eu
+
+config_home=${XDG_CONFIG_HOME:-${HOME:?HOME is not set}/.config}
+data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+qs_dir=$config_home/quickshell
+active=$qs_dir/Lerp
+qml_root=$data_home/lerp/qml
+
+case "$0" in
+    */*) _self_dir=$(CDPATH='' cd -- "${0%/*}" && pwd) ;;
+    *) _self_dir=$PWD ;;
+esac
+for _c in \
+    "$data_home/lerp/lib/lerp-common.sh" \
+    "$(CDPATH='' cd -- "$_self_dir/.." 2>/dev/null && pwd)/lib/lerp-common.sh"; do
+    if [ -r "$_c" ]; then
+        # shellcheck source=/dev/null
+        . "$_c"
+        break
+    fi
+done
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-shell-select [--no-restart] [<shell-id>|--status|--list]
+
+Manage the active Lerp shell symlink ($XDG_CONFIG_HOME/quickshell/Lerp) and
+UI QML import symlink ($XDG_DATA_HOME/lerp/qml/UI).
+
+Commands:
+  <shell-id>     Select an installed shell (matches shell.toml id, classic
+                 alias, Lerp<Name>, or directory name)
+  --status       Show the currently active shell (default with no arguments)
+  --list         List installed shells under $XDG_CONFIG_HOME/quickshell
+  --no-restart   Update symlinks without restarting a running shell
+  -h, --help     Show this help
+EOF
+}
+
+die() {
+    printf 'lerp-shell-select: %s\n' "$*" >&2
+    exit 1
+}
+
+is_shell_dir() {
+    dir=$1
+    base=$(basename -- "$dir")
+    [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+    case "$base" in
+        Lerp|LerpLock|LerpSettings|*Settings) return 1 ;;
+    esac
+    [ -f "$dir/shell.qml" ]
+}
+
+short_name() {
+    case "$1" in
+        Mac) printf 'mac' ;;
+        Lerp?*) printf '%s' "${1#Lerp}" | tr '[:upper:]' '[:lower:]' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+shell_id() {
+    dir=$1
+    fallback=${2:-$(basename -- "$dir")}
+    val=$(lerp_toml_get "$dir/shell.toml" id '' shell 2>/dev/null || true)
+    if [ -n "$val" ]; then
+        printf '%s' "$val"
+    else
+        short_name "$fallback"
+    fi
+}
+
+shell_name() {
+    dir=$1
+    fallback=${2:-$(basename -- "$dir")}
+    val=$(lerp_toml_get "$dir/shell.toml" name '' shell 2>/dev/null || true)
+    if [ -n "$val" ]; then
+        printf '%s' "$val"
+    else
+        printf '%s' "$fallback"
+    fi
+}
+
+current_target() {
+    if [ -L "$active" ]; then
+        target=$(readlink -- "$active" 2>/dev/null || true)
+        basename -- "$target"
+    fi
+}
+
+cmd_status() {
+    if [ -L "$active" ]; then
+        raw=$(readlink -- "$active")
+        name=$(basename -- "$raw")
+        if [ -d "$active" ]; then
+            id=$(shell_id "$active" "$name")
+            printf 'active: %s (%s -> %s)\n' "$id" "$active" "$raw"
+        else
+            printf 'active: %s (broken link: %s -> %s)\n' "$name" "$active" "$raw"
+        fi
+    elif [ -d "$active" ]; then
+        printf 'active: Lerp (real directory at %s)\n' "$active"
+    else
+        printf 'active: none (%s missing)\n' "$active"
+    fi
+}
+
+cmd_list() {
+    cur=$(current_target)
+    found=0
+    if [ -d "$qs_dir" ]; then
+        for d in "$qs_dir"/*; do
+            is_shell_dir "$d" || continue
+            base=$(basename -- "$d")
+            id=$(shell_id "$d" "$base")
+            name=$(shell_name "$d" "$base")
+            mark=' '
+            [ "$base" = "$cur" ] && mark='*'
+            if [ "$name" != "$base" ]; then
+                printf '%s %-12s %s (%s)\n' "$mark" "$id" "$name" "$base"
+            else
+                printf '%s %-12s %s\n' "$mark" "$id" "$base"
+            fi
+            found=1
+        done
+    fi
+    if [ "$found" = 0 ]; then
+        printf 'no shells installed under %s\n' "$qs_dir"
+    fi
+}
+
+resolve_target() {
+    req=$1
+    case "$req" in
+        Lerp|LerpLock|LerpSettings) die "'$req' is not a selectable shell" ;;
+    esac
+    req_lc=$(printf '%s' "$req" | tr '[:upper:]' '[:lower:]')
+
+    if [ -d "$qs_dir" ]; then
+        for d in "$qs_dir"/*; do
+            is_shell_dir "$d" || continue
+            tid=$(lerp_toml_get "$d/shell.toml" id '' shell 2>/dev/null || true)
+            if [ -n "$tid" ]; then
+                tid_lc=$(printf '%s' "$tid" | tr '[:upper:]' '[:lower:]')
+                if [ "$tid_lc" = "$req_lc" ]; then
+                    basename -- "$d"
+                    return 0
+                fi
+            fi
+        done
+    fi
+
+    if [ "$req_lc" = classic ] && is_shell_dir "$qs_dir/Mac"; then
+        printf 'Mac'
+        return 0
+    fi
+    if is_shell_dir "$qs_dir/$req"; then
+        printf '%s' "$req"
+        return 0
+    fi
+    if [ -d "$qs_dir" ]; then
+        for d in "$qs_dir"/*; do
+            is_shell_dir "$d" || continue
+            base=$(basename -- "$d")
+            base_lc=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
+            if [ "$base_lc" = "$req_lc" ] || [ "$base_lc" = "lerp$req_lc" ] || [ "$base_lc" = "lerp-$req_lc" ]; then
+                printf '%s' "$base"
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
+link_ui() {
+    shell_dir=$1
+    ui_spec=$(lerp_toml_get "$shell_dir/shell.toml" ui '' shell 2>/dev/null || lerp_toml_get "$shell_dir/shell.toml" ui paths 2>/dev/null || true)
+    if [ -n "$ui_spec" ]; then
+        case "$ui_spec" in
+            *..*) die "invalid ui path in $shell_dir/shell.toml: $ui_spec" ;;
+        esac
+        ui_clean=${ui_spec#./}
+        ui_clean=${ui_clean%/}
+        case "$ui_clean" in
+            /*) ui_target=$ui_clean ;;
+            *) ui_target=$active/$ui_clean ;;
+        esac
+        if [ -d "$ui_target" ] || [ -f "$ui_target/qmldir" ]; then
+            mkdir -p "$qml_root"
+            ln -sfn -- "$ui_target" "$qml_root/UI"
+            return 0
+        fi
+    fi
+    lerp_link_ui "$active/ui" "$qml_root" 1 || true
+}
+
+cmd_select() {
+    req=$1
+    no_restart=$2
+    [ -n "$req" ] || die "shell name cannot be empty"
+    case "$req" in
+        */*|.|..) die "invalid shell name: $req" ;;
+    esac
+
+    if [ -e "$active" ] && [ ! -L "$active" ]; then
+        if [ -d "$active" ]; then
+            die "$active is a real directory; move or back it up manually first"
+        fi
+        die "$active exists and is not a symlink"
+    fi
+
+    target=$(resolve_target "$req") || die "shell '$req' not found under $qs_dir (run --list)"
+    [ -d "$qs_dir/$target" ] || die "shell directory missing: $qs_dir/$target"
+
+    mkdir -p "$qs_dir"
+    ln -sfn -- "$target" "$active"
+    id=$(shell_id "$qs_dir/$target" "$target")
+    printf 'active shell: %s (%s -> %s)\n' "$id" "$active" "$target"
+
+    link_ui "$qs_dir/$target"
+
+    if [ "$no_restart" = 0 ] && command -v pgrep >/dev/null 2>&1 && pgrep -f 'qs -c Lerp$' >/dev/null 2>&1; then
+        pkill -f 'qs -c Lerp$' || true
+        sleep 0.4
+        if ! pgrep -f 'qs -c Lerp$' >/dev/null 2>&1 && command -v lerp-start >/dev/null 2>&1; then
+            lerp_start_detached lerp-start
+        fi
+    fi
+}
+
+no_restart=0
+target_arg=''
+action=''
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --status)
+            [ -z "$action" ] && [ -z "$target_arg" ] || { usage >&2; exit 2; }
+            action=status
+            ;;
+        --list)
+            [ -z "$action" ] && [ -z "$target_arg" ] || { usage >&2; exit 2; }
+            action=list
+            ;;
+        --no-restart)
+            no_restart=1
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -*)
+            printf 'lerp-shell-select: unknown option: %s\n\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+        *)
+            [ -z "$action" ] && [ -z "$target_arg" ] || { usage >&2; exit 2; }
+            target_arg=$1
+            action=select
+            ;;
+    esac
+    shift
+done
+
+case "${action:-status}" in
+    status)
+        [ "$no_restart" = 0 ] || { usage >&2; exit 2; }
+        cmd_status
+        ;;
+    list)
+        [ "$no_restart" = 0 ] || { usage >&2; exit 2; }
+        cmd_list
+        ;;
+    select)
+        cmd_select "$target_arg" "$no_restart"
+        ;;
+esac
