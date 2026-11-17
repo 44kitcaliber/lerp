@@ -1,0 +1,353 @@
+#!/bin/sh
+# Put the files of an installer or update backup back where they came from.
+# The current content of every replaced item is first copied into a fresh
+# safety directory under the backup root.
+set -eu
+
+die() {
+    printf 'lerp-restore: %s\n' "$*" >&2
+    exit 1
+}
+
+warn() {
+    printf 'warning: %s\n' "$*" >&2
+}
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-restore [--list | --latest | <stamp>] [options]
+
+Restore a backup made by install.sh or lerp-update.
+
+  --list       list the backups
+  --latest     restore the newest backup (the default when no stamp is given)
+  <stamp>      restore one backup, for example 20260101-010101
+  --dry-run    print what would change and write nothing
+  --yes        do not ask for confirmation
+  -h, --help   show this help
+EOF
+}
+
+LIST=0
+LATEST=0
+STAMP=""
+DRY_RUN=0
+ASSUME_YES=0
+
+parse_args() {
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            --list) LIST=1 ;;
+            --latest)
+                [ -z "$STAMP" ] || die "--latest and an explicit stamp are mutually exclusive"
+                LATEST=1
+                ;;
+            --dry-run) DRY_RUN=1 ;;
+            --yes) ASSUME_YES=1 ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            -*) die "unknown option: $1" ;;
+            *)
+                [ -z "$STAMP" ] || die "only one backup stamp can be restored"
+                [ "$LATEST" = 0 ] || die "--latest and an explicit stamp are mutually exclusive"
+                case $1 in ''|*/*|.*) die "invalid backup name: $1" ;; esac
+                STAMP=$1
+                ;;
+        esac
+        shift
+    done
+}
+
+resolve_roots() {
+    if [ -n "${LERP_RICE_BACKUP_DIR:-}" ]; then
+        PRIMARY_ROOT=$LERP_RICE_BACKUP_DIR
+    else
+        PRIMARY_ROOT=$XDG_STATE_HOME/lerp/backups
+    fi
+    if [ ! -d "$PRIMARY_ROOT" ]; then
+        die "no backups in $PRIMARY_ROOT"
+    fi
+}
+
+list_backups() {
+    [ -d "$PRIMARY_ROOT" ] || return 0
+    printf 'backups in %s\n' "$PRIMARY_ROOT"
+    find "$PRIMARY_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %f\n' \
+        | sort -n \
+        | while read -r _ name; do
+            case $name in
+                20[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]*|update-*) ;;
+                *) continue ;;
+            esac
+            count=$(find "$PRIMARY_ROOT/$name" -type f | wc -l)
+            printf '  %-28s %s file(s)\n' "$name" "$count"
+        done
+}
+
+# Prints "mtime path" for each immediate child directory of $1.
+list_dirs() {
+    [ -d "$1" ] || return 0
+    find "$1" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n'
+}
+
+newest_backup() {
+    list_dirs "$PRIMARY_ROOT" \
+        | grep -E '/(update-)?20[0-9]{6}-[0-9]{6}(-[0-9]+)?$' \
+        | sort -n \
+        | tail -n 1 \
+        | cut -d ' ' -f 2-
+}
+
+resolve_source() {
+    if [ -n "$STAMP" ]; then
+        if [ -d "$PRIMARY_ROOT/$STAMP" ]; then
+            SOURCE=$PRIMARY_ROOT/$STAMP
+        else
+            die "no such backup: $STAMP"
+        fi
+    else
+        SOURCE=$(newest_backup)
+        [ -n "$SOURCE" ] || die "no backup to restore"
+    fi
+    NAME=${SOURCE##*/}
+}
+
+# Sets CONFIG_ITEM to the archive or directory of a shell config backup.
+find_config_item() {
+    if [ -f "$SOURCE/lerp-config.tar" ]; then
+        CONFIG_ITEM=$SOURCE/lerp-config.tar
+        return 0
+    fi
+    if [ -d "$SOURCE/lerp-config" ]; then
+        CONFIG_ITEM=$SOURCE/lerp-config
+        return 0
+    fi
+    return 1
+}
+
+has_children() {
+    for child in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        if [ -e "$child" ] || [ -L "$child" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+confirm() {
+    printf 'Restore %s into %s? [y/N] ' "$NAME" "$HOME"
+    read -r answer || answer=""
+    case $answer in
+        y|Y|yes|YES) return 0 ;;
+    esac
+    return 1
+}
+
+check_save_target() {
+    [ -d "$1" ] || return 0
+    real_target=$(realpath -e -- "$1")
+    real_saved=$(realpath -m -- "$2")
+    case $real_saved/ in
+        "$real_target"/*) die "cannot save $1 inside itself: $2" ;;
+    esac
+}
+
+# Copies the current $1 to $2 unless $1 does not exist.
+save_current() {
+    [ -e "$1" ] || return 0
+    check_save_target "$1" "$2"
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '  would save current %s -> %s\n' "$1" "$2"
+        return 0
+    fi
+    mkdir -p "${2%/*}"
+    rm -rf "$2"
+    cp -aL "$1" "$2"
+}
+
+# Sets dest to the place where backup path $1 (relative to HOME) is restored.
+map_dest() {
+    case $1 in
+        .config|.config/*) dest=$XDG_CONFIG_HOME${1#.config} ;;
+        .local/share|.local/share/*) dest=$XDG_DATA_HOME${1#.local/share} ;;
+        .local/state|.local/state/*) dest=$XDG_STATE_HOME${1#.local/state} ;;
+        .local/bin|.local/bin/*) dest=$XDG_BIN_HOME${1#.local/bin} ;;
+        .cache|.cache/*) dest=$XDG_CACHE_HOME${1#.cache} ;;
+        *) dest=$HOME/$1 ;;
+    esac
+}
+
+is_safe_rel() {
+    case $1 in ''|/*|*..*) return 1 ;; esac
+}
+
+restore_item() {
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '  would restore %s -> %s\n' "$1" "$2"
+        return 0
+    fi
+    mkdir -p "${2%/*}"
+    if [ -d "$1" ]; then
+        cp -a "$1/." "$2/"
+    else
+        cp -aL "$1" "$2"
+    fi
+    printf '  restored: %s\n' "$2"
+}
+
+preflight_entry() {
+    is_safe_rel "$1" || return 0
+    map_dest "$1"
+    check_save_target "$dest" "$SAFETY/$1"
+}
+
+restore_entry() {
+    if ! is_safe_rel "$1"; then
+        warn "skipping unsafe backup entry: $1"
+        return 0
+    fi
+    map_dest "$1"
+    save_current "$dest" "$SAFETY/$1"
+    restore_item "$2" "$dest"
+}
+
+visit_children() {
+    for child in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$child" ] || continue
+        rel=$2${child##*/}
+        case $rel in
+            .local/state/lerp/backups|.local/state/lerp/backups/*) continue ;;
+            .local|.local/state|.local/state/lerp)
+                if [ -d "$child" ]; then
+                    visit_children "$child" "$rel/" "$3"
+                    continue
+                fi
+                ;;
+        esac
+        "$3" "$rel" "$child"
+    done
+}
+
+restore_tar() { # archive target
+    archive=$1
+    target=$2
+    command -v tar >/dev/null 2>&1 || die "tar is required to restore $archive"
+    names=$(tar -tf "$archive" 2>/dev/null) \
+        || die "could not read $archive (corrupt archive?)"
+    listing=$(tar -tvf "$archive" 2>/dev/null) \
+        || die "could not list $archive"
+    if printf '%s\n' "$listing" | grep -q '^[lh]'; then
+        die "refusing $archive: archive contains symlink/hardlink entries"
+    fi
+    if printf '%s\n' "$names" | grep -E -q '^/|(^|/)\.\.(/|$)'; then
+        die "refusing $archive: archive contains an unsafe path"
+    fi
+
+    extract_dir=$(mktemp -d "$XDG_STATE_HOME/lerp-restore.XXXXXX") \
+        || die "cannot create a temporary directory in $XDG_STATE_HOME"
+    if ! tar -xf "$archive" -C "$extract_dir" --no-same-owner --no-same-permissions; then
+        rm -rf "$extract_dir"
+        die "could not extract $archive"
+    fi
+
+    count=0
+    top=""
+    for entry in "$extract_dir"/* "$extract_dir"/.[!.]* "$extract_dir"/..?*; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then
+            count=$((count + 1))
+            top=$entry
+        fi
+    done
+    tree_name=${top##*/}
+    case $tree_name in
+        lerp|lerp-config) ;;
+        *) count=0 ;;
+    esac
+    if [ "$count" -ne 1 ] || [ ! -d "$top" ]; then
+        rm -rf "$extract_dir"
+        die "unexpected layout in $archive"
+    fi
+
+    mkdir -p "$target"
+    cp -a "$extract_dir/$tree_name/." "$target/"
+    rm -rf "$extract_dir"
+}
+
+restore_config() {
+    target=$XDG_CONFIG_HOME/lerp
+    save_current "$target" "$SAFETY/lerp-config"
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '  would restore the shell config -> %s\n' "$target"
+        return 0
+    fi
+    if [ -d "$CONFIG_ITEM" ]; then
+        mkdir -p "$target"
+        cp -a "$CONFIG_ITEM/." "$target/"
+    else
+        restore_tar "$CONFIG_ITEM" "$target"
+    fi
+    printf '  restored: %s\n' "$target"
+}
+
+main() {
+    [ -n "${HOME:-}" ] || die "HOME is not set"
+    XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+    XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+    XDG_STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}
+    XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
+    XDG_BIN_HOME=${XDG_BIN_HOME:-$HOME/.local/bin}
+
+    parse_args "$@"
+    resolve_roots
+
+    if [ "$LIST" = 1 ]; then
+        list_backups
+        exit 0
+    fi
+
+    resolve_source
+    printf 'restore source: %s\n' "$SOURCE"
+    if find_config_item; then
+        config_backup=1
+    else
+        config_backup=0
+        has_children "$SOURCE" || die "backup is empty: $NAME"
+    fi
+
+    TS=$(date +%Y%m%d-%H%M%S)
+    SAFETY=$PRIMARY_ROOT/restore-$TS
+    if [ "$DRY_RUN" = 1 ]; then
+        printf 'mode: dry run (nothing will be written)\n'
+    elif [ "$ASSUME_YES" = 0 ] && ! confirm; then
+        printf 'cancelled\n'
+        exit 0
+    fi
+
+    if [ "$config_backup" = 1 ]; then
+        check_save_target "$XDG_CONFIG_HOME/lerp" "$SAFETY/lerp-config"
+    else
+        visit_children "$SOURCE" "" preflight_entry
+    fi
+
+    if [ "$DRY_RUN" = 0 ]; then
+        mkdir -p "$PRIMARY_ROOT"
+        SAFETY=$(mktemp -d "$PRIMARY_ROOT/restore-$TS-XXXXXX")
+    fi
+
+    if [ "$config_backup" = 1 ]; then
+        restore_config
+    else
+        visit_children "$SOURCE" "" restore_entry
+    fi
+
+    if [ "$DRY_RUN" = 1 ]; then
+        printf 'dry run complete; no files were changed\n'
+    else
+        printf 'restore complete; safety copy: %s\n' "$SAFETY"
+        printf 'run lerp-reload only if you restored a live shell tree\n'
+    fi
+}
+
+main "$@"

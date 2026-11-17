@@ -1,0 +1,32 @@
+#!/bin/sh
+# Runs `lerp-dev rice` for the checkout this script belongs to. Every argument
+# is passed on unchanged. LERP_RICE_ROOT selects another checkout and LERP_DEV
+# selects the helper binary.
+set -eu
+
+die() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+self=$(readlink -f -- "$0" 2>/dev/null || true)
+[ -n "$self" ] || self=$0
+root=${LERP_RICE_ROOT:-$(CDPATH='' cd -- "$(dirname -- "$self")/.." && pwd)}
+
+if [ ! -f "$root/manifest.toml" ]; then
+    printf 'lerp-rice: cannot find manifest.toml under %s\n' "$root" >&2
+    die 'Set LERP_RICE_ROOT to the checkout, or run the script from the repo.'
+fi
+
+for _c in \
+    "$root/lib/lerp-common.sh" \
+    "${XDG_DATA_HOME:-$HOME/.local/share}/lerp/lib/lerp-common.sh"; do
+    if [ -r "$_c" ]; then
+        # shellcheck source=/dev/null
+        . "$_c"
+        break
+    fi
+done
+
+helper=$(lerp_find_dev "$root" 1 1) || die 'lerp-rice: lerp-dev is missing and cannot be built'
+exec "$helper" rice "$@"
