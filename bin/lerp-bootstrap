@@ -1,0 +1,431 @@
+#!/bin/sh
+set -eu
+
+DEFAULT_REPO_PACKAGES="pipewire wireplumber networkmanager bluez bluez-utils cups cups-pk-helper system-config-printer gnome-keyring xdg-desktop-portal xdg-desktop-portal-hyprland xdg-desktop-portal-gtk fcitx5 fcitx5-gtk fcitx5-qt fcitx5-configtool lm_sensors orca"
+REPO_PACKAGES="${LERP_BOOTSTRAP_PACKAGES:-$DEFAULT_REPO_PACKAGES}"
+AUR_PACKAGES="${LERP_BOOTSTRAP_AUR:-}"
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-bootstrap [options]
+
+Audit Lerp's audio, keyring, portal, and system service stack, and optionally
+start user units or enable system services / install packages.
+
+Options:
+  --dry-run      Print planned actions without making changes
+  --check        Audit only; exit 0 if critical pieces are present, else 1
+  --user-only    Skip system service guidance and package installation
+  --system       Enable and start missing system services (uses sudo)
+  --packages     Install Arch repo packages via pacman (uses sudo)
+  --aur          Also install AUR packages via paru (requires --packages)
+  --yes          Skip interactive confirmation prompts
+  -h, --help     Show this help message
+EOF
+}
+
+dry_run=0
+check_only=0
+user_only=0
+do_system=0
+do_packages=0
+do_aur=0
+yes=0
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --dry-run)    dry_run=1 ;;
+        --check)      check_only=1 ;;
+        --user-only)  user_only=1 ;;
+        --system)     do_system=1 ;;
+        --packages)   do_packages=1 ;;
+        --aur)        do_aur=1 ;;
+        --yes)        yes=1 ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'lerp-bootstrap: unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+if [ "$user_only" -eq 1 ] && { [ "$do_system" -eq 1 ] || [ "$do_packages" -eq 1 ]; }; then
+    printf 'lerp-bootstrap: --user-only cannot be combined with --system or --packages\n' >&2
+    exit 1
+fi
+if [ "$check_only" -eq 1 ] && { [ "$do_system" -eq 1 ] || [ "$do_packages" -eq 1 ]; }; then
+    printf 'lerp-bootstrap: --check cannot be combined with --system or --packages\n' >&2
+    exit 1
+fi
+if [ "$do_aur" -eq 1 ] && [ "$do_packages" -eq 0 ]; then
+    printf 'lerp-bootstrap: --aur requires --packages\n' >&2
+    exit 1
+fi
+
+has_systemctl=0
+user_systemd=0
+if command -v systemctl >/dev/null 2>&1; then
+    has_systemctl=1
+    if systemctl --user show-environment >/dev/null 2>&1; then
+        user_systemd=1
+    fi
+fi
+
+find_portal_bin() {
+    _bin=$1
+    command -v "$_bin" >/dev/null 2>&1 && return 0
+
+    if [ -n "${LERP_PORTAL_LIB_DIRS:-}" ]; then
+        _old_ifs=$IFS
+        IFS=:
+        set -f
+        for _d in $LERP_PORTAL_LIB_DIRS; do
+            if [ -n "$_d" ] && [ -f "$_d/$_bin" ] && [ -x "$_d/$_bin" ]; then
+                set +f
+                IFS=$_old_ifs
+                return 0
+            fi
+        done
+        set +f
+        IFS=$_old_ifs
+        return 1
+    fi
+
+    if command -v pkg-config >/dev/null 2>&1; then
+        for _pkg in xdg-desktop-portal xdg-desktop-portal-hyprland xdg-desktop-portal-gtk; do
+            for _var in libexecdir libdir; do
+                _d=$(pkg-config --variable="$_var" "$_pkg" 2>/dev/null || true)
+                if [ -n "$_d" ] && [ -f "$_d/$_bin" ] && [ -x "$_d/$_bin" ]; then
+                    return 0
+                fi
+            done
+        done
+    fi
+
+    for _d in /usr/lib /usr/lib64 /usr/libexec /usr/local/lib /usr/local/libexec; do
+        if [ -f "$_d/$_bin" ] && [ -x "$_d/$_bin" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+find_portal_descriptor() {
+    _rel="xdg-desktop-portal/portals/$1.portal"
+    _data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    [ -f "$_data_home/$_rel" ] && return 0
+
+    # Respect an explicit XDG_DATA_DIRS without falling back to /usr/share.
+    if [ -n "${XDG_DATA_DIRS:-}" ]; then
+        _old_ifs=$IFS
+        IFS=:
+        set -f
+        for _d in $XDG_DATA_DIRS; do
+            if [ -n "$_d" ] && [ -f "$_d/$_rel" ]; then
+                set +f
+                IFS=$_old_ifs
+                return 0
+            fi
+        done
+        set +f
+        IFS=$_old_ifs
+    else
+        for _d in /usr/local/share /usr/share; do
+            [ -f "$_d/$_rel" ] && return 0
+        done
+    fi
+
+    if command -v pkg-config >/dev/null 2>&1; then
+        for _pkg in xdg-desktop-portal xdg-desktop-portal-hyprland xdg-desktop-portal-gtk; do
+            _d=$(pkg-config --variable=datadir "$_pkg" 2>/dev/null || true)
+            [ -n "$_d" ] && [ -f "$_d/$_rel" ] && return 0
+        done
+    fi
+    return 1
+}
+
+unit_state() {
+    _scope=$1
+    _unit=$2
+    [ "$has_systemctl" -eq 1 ] || { printf 'unknown'; return; }
+    if [ "$_scope" = "user" ]; then
+        [ "$user_systemd" -eq 1 ] || { printf 'unknown'; return; }
+        if systemctl --user is-active "$_unit" >/dev/null 2>&1; then
+            printf 'active'
+        elif systemctl --user is-enabled "$_unit" >/dev/null 2>&1; then
+            printf 'enabled'
+        else
+            printf 'inactive'
+        fi
+    else
+        if systemctl is-active "$_unit" >/dev/null 2>&1; then
+            printf 'active'
+        elif systemctl is-enabled "$_unit" >/dev/null 2>&1; then
+            printf 'enabled'
+        else
+            printf 'inactive'
+        fi
+    fi
+}
+
+user_pair_state() {
+    _sock=$1
+    _svc=$2
+    [ "$has_systemctl" -eq 1 ] && [ "$user_systemd" -eq 1 ] || { printf 'unknown'; return; }
+    if systemctl --user is-active "$_sock" >/dev/null 2>&1 || \
+       systemctl --user is-active "$_svc" >/dev/null 2>&1; then
+        printf 'active'
+        return
+    fi
+    _st=$(unit_state user "$_sock")
+    [ "$_st" = "inactive" ] && _st=$(unit_state user "$_svc")
+    printf '%s' "$_st"
+}
+
+keyring_running() {
+    command -v pgrep >/dev/null 2>&1 && pgrep -f gnome-keyring-daemon >/dev/null 2>&1
+}
+
+confirm() {
+    [ "$yes" -eq 1 ] && return 0
+    [ -t 0 ] || return 2
+    printf '%s [y/N] ' "$1"
+    IFS= read -r _ans || _ans=""
+    case "$_ans" in
+        [Yy]|[Yy][Ee][Ss]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+print_row() {
+    printf '%-28s %-8s %-10s %s\n' "$1" "$2" "$3" "$4"
+}
+
+run_pacman() {
+    set -f
+    set -- $REPO_PACKAGES
+    set +f
+    [ "$#" -gt 0 ] || return 0
+    if [ "$yes" -eq 1 ]; then
+        sudo pacman -S --needed --noconfirm "$@"
+    else
+        sudo pacman -S --needed "$@"
+    fi
+}
+
+run_paru() {
+    set -f
+    set -- $AUR_PACKAGES
+    set +f
+    [ "$#" -gt 0 ] || return 0
+    if [ "$yes" -eq 1 ]; then
+        paru -S --needed --noconfirm "$@"
+    else
+        paru -S --needed "$@"
+    fi
+}
+
+critical_gaps=0
+
+print_row "Component" "Scope" "Status" "Note"
+
+if command -v pipewire >/dev/null 2>&1; then
+    print_row "PipeWire" "user" "$(user_pair_state pipewire.socket pipewire.service)" ""
+else
+    print_row "PipeWire" "user" "missing" "critical"
+    critical_gaps=$((critical_gaps + 1))
+fi
+
+if command -v pipewire-pulse >/dev/null 2>&1; then
+    print_row "PipeWire Pulse" "user" "$(user_pair_state pipewire-pulse.socket pipewire-pulse.service)" ""
+else
+    print_row "PipeWire Pulse" "user" "missing" "optional"
+fi
+
+if command -v wireplumber >/dev/null 2>&1; then
+    print_row "WirePlumber" "user" "$(unit_state user wireplumber.service)" ""
+else
+    print_row "WirePlumber" "user" "missing" "critical"
+    critical_gaps=$((critical_gaps + 1))
+fi
+
+if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+    if keyring_running; then
+        print_row "GNOME Keyring" "user" "running" ""
+    else
+        print_row "GNOME Keyring" "user" "stopped" ""
+    fi
+else
+    print_row "GNOME Keyring" "user" "missing" "optional"
+fi
+
+if find_portal_bin xdg-desktop-portal; then
+    print_row "xdg-desktop-portal" "user" "$(unit_state user xdg-desktop-portal.service)" "D-Bus activated"
+else
+    print_row "xdg-desktop-portal" "user" "missing" "critical"
+    critical_gaps=$((critical_gaps + 1))
+fi
+
+if find_portal_bin xdg-desktop-portal-hyprland; then
+    if find_portal_descriptor hyprland; then
+        print_row "xdg-desktop-portal-hyprland" "user" "present" "hyprland.portal"
+    else
+        print_row "xdg-desktop-portal-hyprland" "user" "present" "hyprland.portal not found"
+    fi
+else
+    print_row "xdg-desktop-portal-hyprland" "user" "missing" "critical"
+    critical_gaps=$((critical_gaps + 1))
+fi
+
+if find_portal_bin xdg-desktop-portal-gtk; then
+    if find_portal_descriptor gtk; then
+        print_row "xdg-desktop-portal-gtk" "user" "present" "gtk.portal"
+    else
+        print_row "xdg-desktop-portal-gtk" "user" "present" "gtk.portal not found"
+    fi
+else
+    print_row "xdg-desktop-portal-gtk" "user" "missing" "optional"
+fi
+
+print_row "NetworkManager" "system" "$(unit_state system NetworkManager.service)" "NetworkManager.service"
+print_row "Bluetooth" "system" "$(unit_state system bluetooth.service)" "bluetooth.service"
+print_row "CUPS" "system" "$(unit_state system cups.service)" "cups.service"
+
+if [ "$critical_gaps" -gt 0 ]; then
+    printf '\nCritical gaps: %d\n' "$critical_gaps"
+else
+    printf '\nCritical pieces present.\n'
+fi
+
+if [ "$has_systemctl" -eq 1 ] && [ "$user_systemd" -eq 0 ]; then
+    printf 'Note: systemd user manager is not reachable.\n'
+fi
+
+if [ "$check_only" -eq 1 ]; then
+    if [ "$critical_gaps" -eq 0 ]; then
+        printf 'lerp-bootstrap --check: ok\n'
+        exit 0
+    fi
+    printf 'lerp-bootstrap --check: critical pieces are missing\n'
+    exit 1
+fi
+
+if [ "$user_systemd" -eq 1 ]; then
+    printf '\nUser units:\n'
+    for unit in pipewire.socket pipewire-pulse.socket wireplumber.service; do
+        is_active=0
+        is_enabled=0
+        systemctl --user is-active "$unit" >/dev/null 2>&1 && is_active=1
+        systemctl --user is-enabled "$unit" >/dev/null 2>&1 && is_enabled=1
+        if [ "$is_active" -eq 1 ] && [ "$is_enabled" -eq 1 ]; then
+            printf '  %s: already active\n' "$unit"
+        elif [ "$is_active" -eq 1 ]; then
+            if [ "$dry_run" -eq 1 ]; then
+                printf '  would: systemctl --user enable %s\n' "$unit"
+            else
+                systemctl --user enable "$unit" || \
+                    printf 'lerp-bootstrap: warning: failed to enable %s\n' "$unit" >&2
+            fi
+        else
+            if [ "$dry_run" -eq 1 ]; then
+                printf '  would: systemctl --user enable --now %s\n' "$unit"
+            else
+                systemctl --user enable --now "$unit" || \
+                    printf 'lerp-bootstrap: warning: failed to enable --now %s\n' "$unit" >&2
+            fi
+        fi
+    done
+fi
+
+if command -v gnome-keyring-daemon >/dev/null 2>&1 && ! keyring_running; then
+    if [ "$dry_run" -eq 1 ]; then
+        printf '  would: gnome-keyring-daemon --start --components=secrets --daemonize\n'
+    else
+        gnome-keyring-daemon --start --components=secrets --daemonize >/dev/null || \
+            printf 'lerp-bootstrap: warning: failed to start gnome-keyring-daemon\n' >&2
+    fi
+fi
+
+if [ "$user_only" -eq 0 ]; then
+    printf '\nSystem services:\n'
+    for unit in NetworkManager.service bluetooth.service cups.service; do
+        if [ "$has_systemctl" -eq 1 ] && systemctl is-active "$unit" >/dev/null 2>&1; then
+            printf '  %s: active\n' "$unit"
+        elif [ "$do_system" -eq 0 ]; then
+            printf '  run: sudo systemctl enable --now %s\n' "$unit"
+        elif [ "$dry_run" -eq 1 ]; then
+            printf '  would: sudo systemctl enable --now %s\n' "$unit"
+        else
+            rc=0
+            confirm "Enable and start $unit with sudo?" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                if ! command -v sudo >/dev/null 2>&1; then
+                    printf 'lerp-bootstrap: warning: sudo not found; skipping %s\n' "$unit" >&2
+                else
+                    sudo systemctl enable --now "$unit" || \
+                        printf 'lerp-bootstrap: warning: failed to enable %s\n' "$unit" >&2
+                fi
+            else
+                [ "$rc" -eq 2 ] && printf 'lerp-bootstrap: warning: non-interactive stdin without --yes; skipping %s\n' "$unit" >&2
+                printf '  run: sudo systemctl enable --now %s\n' "$unit"
+            fi
+        fi
+    done
+fi
+
+if [ "$do_packages" -eq 1 ] && [ "$user_only" -eq 0 ]; then
+    printf '\nPackages:\n'
+    if [ "$dry_run" -eq 1 ]; then
+        printf '  would: sudo pacman -S --needed %s\n' "$REPO_PACKAGES"
+    else
+        if ! command -v pacman >/dev/null 2>&1; then
+            printf 'lerp-bootstrap: pacman not found in PATH\n' >&2
+            exit 1
+        fi
+        rc=0
+        confirm "Install Arch repo packages with sudo pacman -S --needed?" || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            if ! command -v sudo >/dev/null 2>&1; then
+                printf 'lerp-bootstrap: sudo not found in PATH\n' >&2
+                exit 1
+            fi
+            if ! run_pacman; then
+                printf 'lerp-bootstrap: pacman failed\n' >&2
+                exit 1
+            fi
+        else
+            [ "$rc" -eq 2 ] && printf 'lerp-bootstrap: warning: non-interactive stdin without --yes; skipping pacman\n' >&2
+            printf '  run: sudo pacman -S --needed %s\n' "$REPO_PACKAGES"
+        fi
+    fi
+
+    if [ "$do_aur" -eq 1 ]; then
+        if [ -z "$AUR_PACKAGES" ]; then
+            printf '  AUR: nothing to do (LERP_BOOTSTRAP_AUR is empty)\n'
+        elif [ "$dry_run" -eq 1 ]; then
+            printf '  would: paru -S --needed %s\n' "$AUR_PACKAGES"
+        elif ! command -v paru >/dev/null 2>&1; then
+            printf 'lerp-bootstrap: warning: paru not found; skipping AUR packages\n' >&2
+        else
+            rc=0
+            confirm "Install AUR packages with paru -S --needed?" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                run_paru || printf 'lerp-bootstrap: warning: paru failed\n' >&2
+            else
+                [ "$rc" -eq 2 ] && printf 'lerp-bootstrap: warning: non-interactive stdin without --yes; skipping paru\n' >&2
+                printf '  run: paru -S --needed %s\n' "$AUR_PACKAGES"
+            fi
+        fi
+    fi
+fi
+
+if [ "$dry_run" -eq 1 ]; then
+    printf '\nDry run complete. No changes were made.\n'
+else
+    printf '\nBootstrap complete.\n'
+fi

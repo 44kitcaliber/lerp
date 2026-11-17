@@ -1,0 +1,335 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-setup [options]
+
+First-run setup wizard for a Lerp checkout.
+
+Options:
+  --dry-run           Print planned steps without writing, starting, or elevating
+  --yes               Run non-interactively (never elevates or starts the shell)
+  --skip-install      Skip install.sh --no-start
+  --skip-bootstrap    Skip bin/lerp-bootstrap --user-only
+  --skip-theme        Skip theme/wallpaper application
+  --no-start          Do not offer to start the Lerp shell
+  --keyboard LAYOUT   System keyboard layout (e.g. us, gb, de)
+  --timezone TZ       System timezone (e.g. UTC, Europe/London)
+  --theme NAME        Theme name to apply via lerp-theme
+  --wallpaper PATH    Wallpaper path to apply via lerp-theme
+  -h, --help          Show this help message
+EOF
+}
+
+dry_run=0
+yes=0
+skip_install=0
+skip_bootstrap=0
+skip_theme=0
+no_start=0
+keyboard=""
+timezone=""
+theme=""
+wallpaper=""
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --dry-run)        dry_run=1 ;;
+        --yes)            yes=1 ;;
+        --skip-install)   skip_install=1 ;;
+        --skip-bootstrap) skip_bootstrap=1 ;;
+        --skip-theme)     skip_theme=1 ;;
+        --no-start)       no_start=1 ;;
+        --keyboard)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || { printf 'lerp-setup: --keyboard requires a value\n' >&2; exit 1; }
+            keyboard=$2
+            shift
+            ;;
+        --keyboard=*)
+            keyboard=${1#--keyboard=}
+            [ -n "$keyboard" ] || { printf 'lerp-setup: --keyboard requires a value\n' >&2; exit 1; }
+            ;;
+        --timezone)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || { printf 'lerp-setup: --timezone requires a value\n' >&2; exit 1; }
+            timezone=$2
+            shift
+            ;;
+        --timezone=*)
+            timezone=${1#--timezone=}
+            [ -n "$timezone" ] || { printf 'lerp-setup: --timezone requires a value\n' >&2; exit 1; }
+            ;;
+        --theme)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || { printf 'lerp-setup: --theme requires a value\n' >&2; exit 1; }
+            theme=$2
+            shift
+            ;;
+        --theme=*)
+            theme=${1#--theme=}
+            [ -n "$theme" ] || { printf 'lerp-setup: --theme requires a value\n' >&2; exit 1; }
+            ;;
+        --wallpaper)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || { printf 'lerp-setup: --wallpaper requires a value\n' >&2; exit 1; }
+            wallpaper=$2
+            shift
+            ;;
+        --wallpaper=*)
+            wallpaper=${1#--wallpaper=}
+            [ -n "$wallpaper" ] || { printf 'lerp-setup: --wallpaper requires a value\n' >&2; exit 1; }
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            printf 'lerp-setup: unknown option: %s\n' "$1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+is_valid_checkout() {
+    [ -n "$1" ] && [ -f "$1/manifest.toml" ] && [ -f "$1/install.sh" ]
+}
+
+find_root() {
+    if is_valid_checkout "${LERP_RICE_ROOT:-}"; then
+        printf '%s\n' "$LERP_RICE_ROOT"
+        return 0
+    fi
+
+    _script=$0
+    if command -v readlink >/dev/null 2>&1; then
+        _resolved=$(readlink -f "$0" 2>/dev/null || true)
+        [ -n "$_resolved" ] && _script=$_resolved
+    fi
+    _dir=$(CDPATH= cd -- "$(dirname -- "$_script")" 2>/dev/null && pwd || true)
+    if [ -n "$_dir" ]; then
+        _cand=$(dirname -- "$_dir")
+        if is_valid_checkout "$_cand"; then
+            printf '%s\n' "$_cand"
+            return 0
+        fi
+    fi
+
+    if command -v git >/dev/null 2>&1; then
+        _cand=$(git rev-parse --show-toplevel 2>/dev/null || true)
+        if is_valid_checkout "$_cand"; then
+            printf '%s\n' "$_cand"
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+ROOT=$(find_root || true)
+if [ -z "$ROOT" ]; then
+    printf 'lerp-setup: could not locate a Lerp checkout (set LERP_RICE_ROOT)\n' >&2
+    exit 1
+fi
+if [ ! -f "$ROOT/install.sh" ] || [ ! -f "$ROOT/bin/lerp-bootstrap" ]; then
+    printf 'lerp-setup: checkout at %s is missing install.sh or bin/lerp-bootstrap\n' "$ROOT" >&2
+    exit 1
+fi
+
+if [ "$yes" -eq 0 ] && [ "$dry_run" -eq 0 ] && [ ! -t 0 ]; then
+    printf 'lerp-setup: non-interactive stdin; re-run with --yes (or --dry-run)\n' >&2
+    exit 1
+fi
+
+interactive=0
+if [ "$yes" -eq 0 ] && [ "$dry_run" -eq 0 ] && [ -t 0 ]; then
+    interactive=1
+fi
+
+if [ "$interactive" -eq 1 ]; then
+    if [ -z "$keyboard" ]; then
+        printf 'Keyboard layout (blank to skip, e.g. us, gb, de): '
+        IFS= read -r keyboard || keyboard=""
+    fi
+    if [ -z "$timezone" ]; then
+        printf 'Timezone (blank to skip, e.g. UTC, Europe/London): '
+        IFS= read -r timezone || timezone=""
+    fi
+fi
+
+theme_bin=""
+if [ -x "$ROOT/bin/lerp-theme" ]; then
+    theme_bin="$ROOT/bin/lerp-theme"
+else
+    theme_bin=$(command -v lerp-theme 2>/dev/null || true)
+fi
+
+sudo_prefix=""
+if [ "$(id -u)" -ne 0 ]; then
+    sudo_prefix="sudo "
+fi
+
+printf 'Setup plan (checkout: %s):\n' "$ROOT"
+if [ "$skip_install" -eq 1 ]; then
+    printf '  - Install: skipped (--skip-install)\n'
+else
+    printf '  - Install: %s/install.sh --no-start\n' "$ROOT"
+fi
+if [ "$skip_bootstrap" -eq 1 ]; then
+    printf '  - Bootstrap: skipped (--skip-bootstrap)\n'
+else
+    printf '  - Bootstrap: sh %s/bin/lerp-bootstrap --user-only\n' "$ROOT"
+fi
+if [ "$skip_theme" -eq 1 ]; then
+    printf '  - Theme: skipped (--skip-theme)\n'
+elif [ -z "$theme" ] && [ -z "$wallpaper" ]; then
+    printf '  - Theme: skipped (none requested)\n'
+elif [ -z "$theme_bin" ]; then
+    printf '  - Theme: skipped (lerp-theme not found)\n'
+elif [ -n "$theme" ] && [ -n "$wallpaper" ]; then
+    printf '  - Theme: %s apply %s --wallpaper %s\n' "$theme_bin" "$theme" "$wallpaper"
+elif [ -n "$theme" ]; then
+    printf '  - Theme: %s apply %s\n' "$theme_bin" "$theme"
+else
+    printf '  - Theme: %s from-wallpaper %s\n' "$theme_bin" "$wallpaper"
+fi
+if [ -n "$keyboard" ]; then
+    printf '  - Keyboard: %slocalectl set-x11-keymap %s\n' "$sudo_prefix" "$keyboard"
+fi
+if [ -n "$timezone" ]; then
+    printf '  - Timezone: %stimedatectl set-timezone %s\n' "$sudo_prefix" "$timezone"
+fi
+
+if [ "$interactive" -eq 1 ]; then
+    printf 'Proceed? [Y/n] '
+    IFS= read -r ans || ans="n"
+    case "$ans" in
+        [Nn]|[Nn][Oo])
+            printf 'Aborted. No changes were made.\n'
+            exit 0
+            ;;
+    esac
+fi
+
+if [ "$skip_install" -eq 1 ]; then
+    printf 'Install: skipped (--skip-install)\n'
+elif [ "$dry_run" -eq 1 ]; then
+    printf 'would: %s/install.sh --no-start\n' "$ROOT"
+else
+    if [ -x "$ROOT/install.sh" ]; then
+        "$ROOT/install.sh" --no-start
+    else
+        sh "$ROOT/install.sh" --no-start
+    fi
+fi
+
+if [ "$skip_bootstrap" -eq 1 ]; then
+    printf 'Bootstrap: skipped (--skip-bootstrap)\n'
+elif [ "$dry_run" -eq 1 ]; then
+    printf 'would: sh %s/bin/lerp-bootstrap --user-only\n' "$ROOT"
+else
+    sh "$ROOT/bin/lerp-bootstrap" --user-only || \
+        printf 'lerp-setup: warning: lerp-bootstrap failed\n' >&2
+fi
+
+if [ "$skip_theme" -eq 1 ]; then
+    printf 'Theme: skipped (--skip-theme)\n'
+elif [ -z "$theme" ] && [ -z "$wallpaper" ]; then
+    printf 'Theme: skipped (no --theme or --wallpaper given)\n'
+elif [ -z "$theme_bin" ]; then
+    printf 'Theme: skipped (lerp-theme engine not found)\n'
+elif [ -n "$theme" ] && [ -n "$wallpaper" ]; then
+    if [ "$dry_run" -eq 1 ]; then
+        printf 'would: %s apply %s --wallpaper %s\n' "$theme_bin" "$theme" "$wallpaper"
+    else
+        "$theme_bin" apply "$theme" --wallpaper "$wallpaper" || \
+            printf 'lerp-setup: warning: lerp-theme apply failed\n' >&2
+    fi
+elif [ -n "$theme" ]; then
+    if [ "$dry_run" -eq 1 ]; then
+        printf 'would: %s apply %s\n' "$theme_bin" "$theme"
+    else
+        "$theme_bin" apply "$theme" || \
+            printf 'lerp-setup: warning: lerp-theme apply failed\n' >&2
+    fi
+else
+    if [ "$dry_run" -eq 1 ]; then
+        printf 'would: %s from-wallpaper %s\n' "$theme_bin" "$wallpaper"
+    else
+        "$theme_bin" from-wallpaper "$wallpaper" || \
+            printf 'lerp-setup: warning: lerp-theme from-wallpaper failed\n' >&2
+    fi
+fi
+
+run_root_cmd() {
+    _display="$sudo_prefix$*"
+    if [ "$dry_run" -eq 1 ]; then
+        printf 'would: %s\n' "$_display"
+        return 0
+    fi
+    if [ "$interactive" -eq 0 ]; then
+        printf 'run: %s\n' "$_display"
+        return 0
+    fi
+    printf 'Run: %s? [y/N] ' "$_display"
+    IFS= read -r _ans || _ans=""
+    case "$_ans" in
+        [Yy]|[Yy][Ee][Ss])
+            if [ -n "$sudo_prefix" ]; then
+                if ! command -v sudo >/dev/null 2>&1; then
+                    printf 'lerp-setup: warning: sudo not found; skipping %s\n' "$*" >&2
+                    return 0
+                fi
+                sudo "$@" || printf 'lerp-setup: warning: command failed: %s\n' "$_display" >&2
+            else
+                "$@" || printf 'lerp-setup: warning: command failed: %s\n' "$_display" >&2
+            fi
+            ;;
+        *)
+            printf 'run: %s\n' "$_display"
+            ;;
+    esac
+}
+
+if [ -n "$keyboard" ]; then
+    run_root_cmd localectl set-x11-keymap "$keyboard"
+    printf 'Note: Hyprland reads input.kb_layout from %s/hypr/conf.d/99-local.lua; run lerp-reload after editing.\n' \
+        "${XDG_CONFIG_HOME:-$HOME/.config}"
+fi
+
+if [ -n "$timezone" ]; then
+    run_root_cmd timedatectl set-timezone "$timezone"
+fi
+
+if [ "$no_start" -eq 0 ] && [ "$dry_run" -eq 0 ] && [ "$yes" -eq 0 ] && [ -t 0 ] && \
+   command -v qs >/dev/null 2>&1 && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    printf 'Start Lerp shell now? [y/N] '
+    IFS= read -r ans || ans=""
+    case "$ans" in
+        [Yy]|[Yy][Ee][Ss])
+            bin_home="${XDG_BIN_HOME:-$HOME/.local/bin}"
+            if [ -x "$bin_home/lerp-start" ]; then
+                "$bin_home/lerp-start"
+            else
+                sh "$ROOT/bin/lerp-start"
+            fi
+            ;;
+    esac
+fi
+
+if [ "$dry_run" -eq 1 ]; then
+    printf '\nDry run complete. Nothing was written, started, or elevated.\n'
+    exit 0
+fi
+
+cat <<'EOF'
+
+Setup complete.
+
+Next steps:
+  - Session entry:  start via `lerp-session` or your display manager (docs/session.md)
+  - QML links:      verify Quickshell symlinks under ~/.config/quickshell/
+  - Reload config:  edit ~/.config/hypr/conf.d/99-local.lua and run `lerp-reload`
+  - Health check:   bin/lerp-rice doctor
+  - Check updates:  bin/lerp-update --check
+  - Documentation:  docs/README.md
+EOF
