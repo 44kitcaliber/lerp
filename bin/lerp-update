@@ -1,0 +1,645 @@
+#!/bin/sh
+# Pull and apply the Lerp checkout via fast-forward, then reinstall and reload.
+set -eu
+
+CHECK=0
+DRY_RUN=0
+NO_RESTART=0
+ALLOW_DIRTY=0
+ROLLBACK=0
+FORCE=0
+YES=0
+REF=""
+BRANCH=""
+ROOT=""
+CFG_BACKUP="none"
+PREFLIGHT_FAILED=0
+WORK=""
+
+cleanup() {
+    if [ -n "$WORK" ]; then
+        rm -rf "$WORK"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-update [--check | --dry-run] [--no-restart] [--allow-dirty] [--yes]
+                   [--ref REF | --branch NAME]
+       lerp-update --rollback [--dry-run] [--yes] [--force] [--no-restart]
+
+Update the Lerp checkout from git: back up the live config, fast-forward the
+checkout, re-run install.sh, and reload Lerp.
+
+This is the updater for an installed machine. It is not the maintainer export:
+bin/lerp-rice update writes this machine into the checkout instead.
+
+There is no package, release channel or server. The channel is git: the
+upstream branch, --branch NAME or --ref REF. The version is informational.
+
+Options:
+  --check         Preflight only. No fetch and no writes.
+  --dry-run       Print the full plan. No fetch and no writes.
+  --no-restart    Skip the final reload.
+  --allow-dirty   Do not fail preflight on tracked changes.
+  --ref REF       After fetching, fast-forward to REF (branch, tag or commit).
+  --branch NAME   Pull remote branch NAME instead of the upstream.
+  --rollback      Reset to the HEAD recorded before the last update and
+                  reinstall.
+  --force         With --rollback, reset over tracked uncommitted changes.
+  --yes           Confirm update or --rollback without a prompt.
+  -h, --help      Show this help.
+
+State:
+  $XDG_STATE_HOME/lerp/update-state               previous HEAD for --rollback
+  $XDG_STATE_HOME/lerp/backups/update-<stamp>/    config backups, never pruned
+
+Environment:
+  LERP_RICE_ROOT  checkout to use; it must contain manifest.toml and install.sh
+  XDG_STATE_HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_BIN_HOME, TMPDIR
+
+See docs/install.md and docs/release.md.
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+info() { printf '  %s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+run() { say "+ $*"; "$@"; }
+would() { info "would: $*"; }
+
+parse_args() {
+    while [ "$#" -gt 0 ]; do
+        case $1 in
+            --check) CHECK=1 ;;
+            --dry-run) DRY_RUN=1 ;;
+            --no-restart) NO_RESTART=1 ;;
+            --allow-dirty) ALLOW_DIRTY=1 ;;
+            --rollback) ROLLBACK=1 ;;
+            --force) FORCE=1 ;;
+            --yes) YES=1 ;;
+            --ref | --branch)
+                [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
+                if [ "$1" = --ref ]; then
+                    REF=$2
+                else
+                    BRANCH=$2
+                fi
+                shift
+                ;;
+            -h | --help)
+                usage
+                exit 0
+                ;;
+            *)
+                printf 'lerp-update: unknown option: %s\n\n' "$1" >&2
+                usage >&2
+                exit 2
+                ;;
+        esac
+        shift
+    done
+}
+
+check_flags() {
+    if [ -n "$REF" ] && [ -n "$BRANCH" ]; then
+        die "--ref and --branch are mutually exclusive"
+    fi
+    if [ "$ROLLBACK" = 1 ] && [ "$CHECK" = 1 ]; then
+        die "--rollback and --check are mutually exclusive"
+    fi
+    if [ "$ROLLBACK" = 1 ] && { [ -n "$REF" ] || [ -n "$BRANCH" ]; }; then
+        die "--rollback does not take --ref or --branch"
+    fi
+}
+
+init_paths() {
+    home=${HOME:?HOME is not set}
+    CONFIG_HOME=${XDG_CONFIG_HOME:-$home/.config}
+    DATA_HOME=${XDG_DATA_HOME:-$home/.local/share}
+    STATE_HOME=${XDG_STATE_HOME:-$home/.local/state}
+    BIN_HOME=${XDG_BIN_HOME:-$home/.local/bin}
+    TMP_BASE=${TMPDIR:-/tmp}
+    STATE_DIR=$STATE_HOME/lerp
+    STATE_FILE=$STATE_DIR/update-state
+    BACKUPS_DIR=$STATE_DIR/backups
+    PLUGIN_DIR=$DATA_HOME/hyprdecor
+}
+
+try_root() {
+    [ -n "$1" ] && [ -f "$1/manifest.toml" ] && [ -f "$1/install.sh" ] || return 1
+    ROOT=$1
+}
+
+discover_root() {
+    try_root "${LERP_RICE_ROOT:-}" && return 0
+    if [ -f "$STATE_DIR/rice-root" ] && try_root "$(sed -n '1p' "$STATE_DIR/rice-root")"; then
+        return 0
+    fi
+    p=$(readlink -f -- "$0" 2>/dev/null || true)
+    [ -n "$p" ] || p=$0
+    dir=$(CDPATH= cd -- "$(dirname -- "$p")" 2>/dev/null && pwd || true)
+    if [ -n "$dir" ] && try_root "$(dirname -- "$dir")"; then
+        return 0
+    fi
+    if command -v git >/dev/null 2>&1 && try_root "$(git rev-parse --show-toplevel 2>/dev/null || true)"; then
+        return 0
+    fi
+    die "cannot find the Lerp checkout; set LERP_RICE_ROOT or run from the clone"
+}
+
+check_git() {
+    command -v git >/dev/null 2>&1 || die "git is required"
+    git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 ||
+        die "not a git checkout: $ROOT (set LERP_RICE_ROOT to the clone)"
+}
+
+has_line() { printf '%s\n' "$1" | grep -Fxq -- "$2"; }
+
+pick_remote() {
+    REMOTE=""
+    if [ -n "$UPSTREAM" ]; then
+        up=${UPSTREAM%%/*}
+        if has_line "$REMOTES" "$up"; then
+            REMOTE=$up
+            return 0
+        fi
+    fi
+    if has_line "$REMOTES" origin; then
+        REMOTE=origin
+    elif [ -n "$REMOTES" ]; then
+        REMOTE=$(printf '%s\n' "$REMOTES" | sed -n '1p')
+    fi
+}
+
+read_state() {
+    [ -f "$STATE_FILE" ] || return 0
+    sed -n "s/^$1=//p" "$STATE_FILE" | sed -n '1p'
+}
+
+git_head() { git -C "$ROOT" rev-parse HEAD 2>/dev/null || true; }
+
+gather_state() {
+    STAMP=$(date +%Y%m%d-%H%M%S)
+    CUR_BRANCH=$(git -C "$ROOT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+    HEAD_SHA=$(git_head)
+    REMOTES=$(git -C "$ROOT" remote 2>/dev/null || true)
+    UPSTREAM=$(git -C "$ROOT" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
+    STATUS_OUT=$(git -C "$ROOT" status --porcelain --untracked-files=no) ||
+        die "cannot inspect checkout status; refusing to update"
+    DIRTY=0
+    if [ -n "$STATUS_OUT" ]; then
+        DIRTY=1
+    fi
+    pick_remote
+    VERSION=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*$/\1/p' "$ROOT/manifest.toml" | sed -n '1p')
+}
+
+previous_update_text() {
+    if [ ! -f "$STATE_FILE" ]; then
+        printf 'no %s' "$STATE_FILE"
+        return 0
+    fi
+    prev=$(read_state prev_head)
+    if [ -z "$prev" ]; then
+        printf 'none recorded (--rollback unavailable)'
+    else
+        printf '%s (%s)' "$prev" "$(read_state stamp)"
+    fi
+}
+
+field() { printf '  %-17s %s\n' "$1:" "$2"; }
+
+print_header() {
+    tree_label=clean
+    if [ "$DIRTY" = 1 ]; then
+        tree_label="dirty (tracked changes)"
+    fi
+    say "Lerp update"
+    field repo "$ROOT"
+    field branch "${CUR_BRANCH:-(detached HEAD)}"
+    field HEAD "${HEAD_SHA:-(unknown)}"
+    field version "${VERSION:-(unknown)}"
+    field remote "${REMOTE:-(none)}"
+    field upstream "${UPSTREAM:-(none)}"
+    field tree "$tree_label"
+    field backup "$BACKUPS_DIR/update-$STAMP/"
+    field state "$STATE_FILE"
+    field "previous update" "$(previous_update_text)"
+}
+
+pre_fail() {
+    warn "$1"
+    PREFLIGHT_FAILED=1
+}
+
+preflight() {
+    if [ "$ROLLBACK" = 0 ]; then
+        if [ -z "$REMOTE" ]; then
+            pre_fail "no git remote configured; add one with 'git -C $ROOT remote add origin <url>' (no release server is shipped)"
+        elif [ -z "$UPSTREAM" ] && [ -z "$REF" ] && [ -z "$BRANCH" ]; then
+            pre_fail "no upstream branch is configured for ${CUR_BRANCH:-the detached HEAD}; set one with --set-upstream-to, or pass --branch NAME or --ref REF"
+        fi
+        if [ "$DIRTY" = 1 ] && [ "$ALLOW_DIRTY" = 0 ]; then
+            pre_fail "tracked changes in the checkout; commit, stash or pass --allow-dirty"
+        fi
+    fi
+    if [ ! -f "$ROOT/install.sh" ]; then
+        pre_fail "install.sh is missing from $ROOT; cannot re-apply the update"
+    fi
+    if [ "$PREFLIGHT_FAILED" = 1 ]; then
+        die "preflight failed; nothing was changed"
+    fi
+}
+
+target_ref() {
+    if [ -n "$REF" ]; then
+        printf '%s\n' "$REF"
+    elif [ -n "$BRANCH" ]; then
+        printf '%s/%s\n' "$REMOTE" "$BRANCH"
+    else
+        printf '%s\n' "$UPSTREAM"
+    fi
+}
+
+backup_plan() {
+    if [ -d "$CONFIG_HOME/lerp" ]; then
+        info "would back up $CONFIG_HOME/lerp -> $BACKUPS_DIR/update-$STAMP/lerp-config.tar"
+    else
+        info "no $CONFIG_HOME/lerp to back up"
+    fi
+}
+
+dry_run_update() {
+    say ""
+    say "Update plan"
+    backup_plan
+    info "would record the pre-update HEAD in $STATE_FILE"
+    would "git -C $ROOT fetch --prune $REMOTE"
+    if [ -n "$REF" ]; then
+        would "git -C $ROOT merge --ff-only $REF"
+    elif [ -n "$BRANCH" ]; then
+        would "git -C $ROOT pull --ff-only $REMOTE $BRANCH"
+    else
+        would "git -C $ROOT pull --ff-only"
+    fi
+    would "$ROOT/install.sh --skip-deps --no-start"
+    if [ "$NO_RESTART" = 1 ]; then
+        info "would skip the restart (--no-restart)"
+    else
+        info "would restart: $BIN_HOME/lerp-reload"
+    fi
+    say ""
+    say "Dry run complete; nothing was fetched, written or restarted."
+}
+
+backup_config() {
+    CFG_BACKUP="none"
+    if [ ! -d "$CONFIG_HOME/lerp" ]; then
+        info "no $CONFIG_HOME/lerp to back up"
+        return 0
+    fi
+    mkdir -p "$BACKUPS_DIR" || die "could not create $BACKUPS_DIR"
+    dir=$BACKUPS_DIR/update-$STAMP
+    n=1
+    while [ -e "$dir" ]; do
+        n=$((n + 1))
+        dir=$BACKUPS_DIR/update-$STAMP-$n
+    done
+    mkdir "$dir" || die "could not create $dir"
+    CFG_BACKUP=$dir
+    if command -v tar >/dev/null 2>&1; then
+        tar -C "$CONFIG_HOME" -chf "$dir/lerp-config.tar" lerp ||
+            die "could not create $dir/lerp-config.tar"
+        size=$(wc -c < "$dir/lerp-config.tar" | tr -d ' ')
+        info "config backup: $dir/lerp-config.tar ($size bytes)"
+        if [ "$size" -gt 268435456 ]; then
+            warn "the config backup is larger than 256 MiB; review $dir before keeping it"
+        fi
+    else
+        info "tar was not found; copying the config with cp -a"
+        cp -a "$CONFIG_HOME/lerp" "$dir/lerp-config" ||
+            die "could not copy $CONFIG_HOME/lerp to $dir/lerp-config"
+    fi
+}
+
+snapshot_file() {
+    [ -f "$1" ] || return 1
+    cp -p "$1" "$WORK/$2" || die "cannot snapshot $1"
+}
+
+take_snapshot() {
+    WORK=$(mktemp -d "$TMP_BASE/lerp-update.XXXXXX") ||
+        die "cannot create a work directory in $TMP_BASE"
+    HAVE_SO=0
+    HAVE_STAMP=0
+    HAVE_STATE=0
+    if snapshot_file "$PLUGIN_DIR/hyprdecor.so" hyprdecor.so; then HAVE_SO=1; fi
+    if snapshot_file "$PLUGIN_DIR/built-for" built-for; then HAVE_STAMP=1; fi
+    if snapshot_file "$STATE_FILE" update-state; then HAVE_STATE=1; fi
+}
+
+# Restore snapshotted plugin files; remove any file that did not exist before.
+restore_plugin() {
+    rc=0
+    mkdir -p "$PLUGIN_DIR" || rc=1
+    if [ "$HAVE_SO" = 1 ]; then
+        install -Dm755 "$WORK/hyprdecor.so" "$PLUGIN_DIR/hyprdecor.so.new" &&
+            mv -f "$PLUGIN_DIR/hyprdecor.so.new" "$PLUGIN_DIR/hyprdecor.so" || rc=1
+    else
+        rm -f "$PLUGIN_DIR/hyprdecor.so" || rc=1
+    fi
+    if [ "$HAVE_STAMP" = 1 ]; then
+        cp -p "$WORK/built-for" "$PLUGIN_DIR/built-for" || rc=1
+    else
+        rm -f "$PLUGIN_DIR/built-for" || rc=1
+    fi
+    if [ "$rc" -ne 0 ]; then
+        warn "could not restore the previous window plugin from $WORK"
+    fi
+    return "$rc"
+}
+
+restore_state() {
+    if [ "$HAVE_STATE" = 1 ]; then
+        cp -p "$WORK/update-state" "$STATE_FILE" || warn "could not restore $STATE_FILE"
+    else
+        rm -f "$STATE_FILE"
+    fi
+}
+
+write_state_file() {
+    mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
+    tmp=$STATE_DIR/update-state.tmp
+    for line in "$@"; do
+        printf '%s\n' "$line"
+    done > "$tmp" || die "cannot write $tmp"
+    mv -f "$tmp" "$STATE_FILE" || die "cannot write $STATE_FILE"
+}
+
+first_commit() {
+    for candidate in "$@"; do
+        [ -n "$candidate" ] || continue
+        sha=$(git -C "$ROOT" rev-parse --verify --quiet "$candidate^{commit}" 2>/dev/null || true)
+        if [ -n "$sha" ]; then
+            printf '%s\n' "$sha"
+            return 0
+        fi
+    done
+    return 1
+}
+
+resolve_target() {
+    if [ -n "$REF" ]; then
+        first_commit "refs/remotes/$REMOTE/$REF" "$REF" "$REMOTE/$REF" ||
+            die "ref not found after fetch: $REF (tried refs/remotes/$REMOTE/$REF, $REF, $REMOTE/$REF)"
+    elif [ -n "$BRANCH" ]; then
+        first_commit "refs/remotes/$REMOTE/$BRANCH" "$REMOTE/$BRANCH" FETCH_HEAD ||
+            die "branch not found after fetch: $REMOTE/$BRANCH"
+    else
+        first_commit "$UPSTREAM" "refs/remotes/$UPSTREAM" FETCH_HEAD ||
+            die "upstream ref not found after fetch: $UPSTREAM"
+    fi
+}
+
+integrate() {
+    target=${1:-}
+    if [ -n "$REF" ]; then
+        [ -n "$target" ] || target=$(resolve_target)
+        say "Merging $REF"
+        run git -C "$ROOT" merge --ff-only "$target" ||
+            die "cannot fast-forward to $REF; resolve the divergence manually"
+    elif [ -n "$BRANCH" ]; then
+        say "Pulling $REMOTE $BRANCH"
+        run git -C "$ROOT" pull --ff-only "$REMOTE" "$BRANCH" ||
+            die "git pull --ff-only failed; resolve the divergence manually"
+    else
+        say "Pulling $UPSTREAM"
+        run git -C "$ROOT" pull --ff-only ||
+            die "git pull --ff-only failed; resolve the divergence manually"
+    fi
+}
+
+install_captured() {
+    say "+ $ROOT/install.sh --skip-deps --no-start"
+    if "$ROOT/install.sh" --skip-deps --no-start >"$WORK/install.log" 2>&1; then
+        cat "$WORK/install.log"
+        return 0
+    fi
+    cat "$WORK/install.log" >&2
+    return 1
+}
+
+reload_lerp() {
+    if [ "$NO_RESTART" = 1 ]; then
+        info "restart skipped (--no-restart)"
+        return 0
+    fi
+    if ! command -v hyprctl >/dev/null 2>&1 || [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+        warn "no running Hyprland session detected; log out and back in to apply"
+        return 0
+    fi
+    reload=$BIN_HOME/lerp-reload
+    [ -x "$reload" ] || reload=$ROOT/bin/lerp-reload
+    say "+ sh $reload"
+    if ! sh "$reload"; then
+        warn "lerp-reload failed"
+    fi
+}
+
+# Roll back checkout, plugin, and update-state after a failed post-merge install.
+recover_failed_update() {
+    old=$1
+    new=$2
+    reason="install.sh failed"
+    if grep -q 'window-plugin-build build failed' "$WORK/install.log"; then
+        reason="the window plugin rebuild failed"
+    fi
+    printf '\n' >&2
+    warn "$reason after moving $old -> $new"
+    warn "rolling the checkout and the window plugin back to $old"
+    restore_plugin || true
+    if [ "$DIRTY" = 1 ]; then
+        warn "refusing to reset the checkout: tracked changes were present before the update"
+        warn "run 'lerp-update --rollback' to return to $old after saving the changes (--force discards them)"
+        die "update failed and was not rolled back because the tree is dirty"
+    fi
+    if ! run git -C "$ROOT" reset --hard "$old"; then
+        warn "git reset --hard $old failed"
+        restore_state
+        die "update failed; reset the checkout with 'lerp-update --rollback' if possible"
+    fi
+    restore_state
+    say "Re-applying $old after the rollback"
+    if install_captured; then
+        plugin_note="no previous window plugin to restore"
+        if [ "$HAVE_SO" = 1 ] || [ "$HAVE_STAMP" = 1 ]; then
+            if restore_plugin; then
+                plugin_note="previous binary and stamp restored"
+            else
+                plugin_note="restore failed; see the warnings above"
+            fi
+        fi
+        reload_lerp
+        say ""
+        say "Update failed and was rolled back to $old."
+        info "Window plugin: $plugin_note"
+        info "Config backup: $CFG_BACKUP"
+        exit 1
+    fi
+    restore_plugin || true
+    warn "the rollback reinstall also failed; the checkout is at $old and the previous window plugin was restored, but installed files may be mixed"
+    warn "config backups are in $BACKUPS_DIR"
+    die "update failed and the automatic rollback could not reinstall $old"
+}
+
+show_incoming_changes() {
+    from=$1
+    to=$2
+    say ""
+    say "Incoming commits ($from..$to)"
+    git -C "$ROOT" log --oneline "$from..$to" || true
+    say ""
+    say "Incoming file changes"
+    git -C "$ROOT" diff --stat "$from..$to" || true
+    changed=$(git -C "$ROOT" diff --name-only "$from..$to" 2>/dev/null || true)
+    sensitive=""
+    for label in install.sh manifest.toml; do
+        if printf '%s\n' "$changed" | grep -Fxq -- "$label"; then
+            sensitive="${sensitive:+$sensitive, }$label"
+        fi
+    done
+    if [ -n "$sensitive" ]; then
+        say ""
+        say "Notice: incoming update modifies $sensitive (executed or applied during update)."
+    fi
+}
+
+confirm_update() {
+    [ "$YES" = 1 ] && return 0
+    [ -t 0 ] || die "update needs explicit confirmation; re-run with --yes in a script"
+    printf 'Apply update? [y/N] '
+    answer=""
+    read -r answer || answer=""
+    case $answer in
+        y | Y | yes) return 0 ;;
+        *)
+            say "Update aborted; nothing was changed."
+            exit 1
+            ;;
+    esac
+}
+
+run_update() {
+    say ""
+    say "Update"
+    if [ -n "$BRANCH" ]; then
+        say "Fetching $REMOTE $BRANCH"
+        run git -C "$ROOT" fetch --prune "$REMOTE" "$BRANCH" || die "git fetch failed; nothing was changed"
+    else
+        say "Fetching $REMOTE"
+        run git -C "$ROOT" fetch --prune "$REMOTE" || die "git fetch failed; nothing was changed"
+    fi
+    target=$(resolve_target)
+    if [ "$target" = "$HEAD_SHA" ]; then
+        say ""
+        say "Already up to date at $HEAD_SHA; install and restart were skipped."
+        return 0
+    fi
+    show_incoming_changes "$HEAD_SHA" "$target"
+    confirm_update
+    backup_config
+    take_snapshot
+    integrate "$target"
+    new_head=$(git_head)
+    write_state_file "prev_head=$HEAD_SHA" "prev_branch=${CUR_BRANCH:-detached}" \
+        "stamp=$STAMP" "ref=$(target_ref)" "from_version=$VERSION"
+    say "Re-applying $HEAD_SHA -> $new_head"
+    if ! install_captured; then
+        recover_failed_update "$HEAD_SHA" "$new_head"
+    fi
+    reload_lerp
+    say ""
+    say "Updated to $new_head."
+    info "Previous HEAD: $HEAD_SHA (rollback: lerp-update --rollback)"
+    info "Config backup: $CFG_BACKUP"
+    info "If something looks wrong: lerp-update --check"
+}
+
+confirm_rollback() {
+    [ -t 0 ] || die "rollback needs explicit confirmation; re-run with --yes in a script"
+    printf "Type 'rollback' to reset %s to %s: " "$1" "$2"
+    answer=""
+    read -r answer || answer=""
+    if [ "$answer" != rollback ]; then
+        say "Rollback aborted; nothing was changed."
+        exit 1
+    fi
+}
+
+run_rollback() {
+    prev=$(read_state prev_head)
+    prev_stamp=$(read_state stamp)
+    [ -n "$prev" ] || die "no previous update recorded in $STATE_FILE; nothing to roll back to"
+    git -C "$ROOT" cat-file -e "$prev^{commit}" 2>/dev/null ||
+        die "recorded HEAD $prev is not in this repository (was it garbage-collected?)"
+    say ""
+    say "Rollback plan"
+    info "current HEAD: $HEAD_SHA"
+    info "previous HEAD: $prev (${prev_stamp:-no stamp})"
+    info "back up the live config, then reset the checkout to $prev"
+    info "reinstall with install.sh --skip-deps --no-start"
+    info "reload Lerp with lerp-reload (skipped by --no-restart)"
+    if [ "$DRY_RUN" = 1 ]; then
+        backup_plan
+        info "would reset the checkout to $prev"
+        info "would reinstall, migrate and restart (unless --no-restart)"
+        say ""
+        say "Dry run complete; nothing was fetched, written or restarted."
+        return 0
+    fi
+    if [ "$YES" = 0 ]; then
+        confirm_rollback "$HEAD_SHA" "$prev"
+    fi
+    if [ "$DIRTY" = 1 ] && [ "$FORCE" = 0 ]; then
+        die "uncommitted tracked changes; commit/stash them or pass --force"
+    fi
+    backup_config
+    run git -C "$ROOT" reset --hard "$prev" || die "git reset --hard failed"
+    run "$ROOT/install.sh" --skip-deps --no-start ||
+        die "install.sh failed; the checkout is at the new HEAD, the backup is intact"
+    reload_lerp
+    new_head=$(git_head)
+    write_state_file "rolled_back_from=$HEAD_SHA" "rolled_back_to=$new_head" "stamp=$STAMP"
+    say ""
+    say "Rolled back to $new_head."
+    say "The previous update record was cleared; run --check before the next update."
+}
+
+main() {
+    parse_args "$@"
+    check_flags
+    init_paths
+    discover_root
+    check_git
+    gather_state
+    print_header
+    preflight
+    if [ "$CHECK" = 1 ]; then
+        say ""
+        say "Update check passed. Fetch is disabled in --check; run --dry-run to see the plan."
+        exit 0
+    fi
+    if [ "$ROLLBACK" = 1 ]; then
+        run_rollback
+    elif [ "$DRY_RUN" = 1 ]; then
+        dry_run_update
+    else
+        run_update
+    fi
+}
+
+main "$@"
