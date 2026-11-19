@@ -1,0 +1,113 @@
+#!/bin/sh
+# One-shot temperature and fan reporting via lm_sensors or kernel sysfs fallback.
+set -eu
+
+ROOT="${LERP_SYSFS_ROOT:-}"
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-sensors <command>
+
+  json      print temperatures and fans as JSON
+  status    print a human-readable summary
+  --help    show this help
+
+LERP_SYSFS_ROOT may point at a temporary sysfs root for testing.
+EOF
+}
+
+json_escape() {
+    printf '%s' "${1:-}" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+celsius() {
+    awk -v t="$1" 'BEGIN { printf "%.1f", t / 1000 }'
+}
+
+sysfs_report() {
+    mode=$1
+    if [ "$mode" = json ]; then
+        printf '{"thermal":{'
+    else
+        printf 'Thermal zones:\n'
+    fi
+    sep=''
+    found=0
+    for zone in "$ROOT"/sys/class/thermal/thermal_zone*; do
+        [ -r "$zone/temp" ] || continue
+        temp=$(cat "$zone/temp" 2>/dev/null || true)
+        case "$temp" in ''|*[!0-9-]*) continue ;; esac
+        type=$(cat "$zone/type" 2>/dev/null || printf '%s' "${zone##*/}")
+        c=$(celsius "$temp")
+        if [ "$mode" = json ]; then
+            printf '%s"%s":{"type":"%s","temp_c":%s}' \
+                "$sep" "$(json_escape "${zone##*/}")" "$(json_escape "$type")" "$c"
+            sep=','
+        else
+            printf '  %s (%s): %s C\n' "${zone##*/}" "$type" "$c"
+        fi
+        found=1
+    done
+    if [ "$mode" = json ]; then
+        printf '},"fans":{'
+    else
+        [ "$found" = 1 ] || printf '  none\n'
+        printf 'Fans:\n'
+    fi
+    sep=''
+    found=0
+    for fan in "$ROOT"/sys/class/hwmon/hwmon*/fan*_input; do
+        [ -r "$fan" ] || continue
+        rpm=$(cat "$fan" 2>/dev/null || true)
+        case "$rpm" in ''|*[!0-9]*) continue ;; esac
+        dir=${fan%/*}
+        name=${fan##*/}
+        name=${name%_input}
+        if [ "$mode" = json ]; then
+            printf '%s"%s_%s":%s' "$sep" "$(json_escape "${dir##*/}")" "$(json_escape "$name")" "$rpm"
+            sep=','
+        else
+            printf '  %s %s: %s RPM\n' "${dir##*/}" "$name" "$rpm"
+        fi
+        found=1
+    done
+    if [ "$mode" = json ]; then
+        printf '}}\n'
+    else
+        [ "$found" = 1 ] || printf '  none\n'
+    fi
+}
+
+case "${1:-}" in
+    --help|-h|help)
+        usage
+        ;;
+    json)
+        if command -v sensors >/dev/null 2>&1; then
+            out=$(sensors -j 2>/dev/null || true)
+            case "$out" in
+                '{'*) printf '%s\n' "$out"; exit 0 ;;
+            esac
+        fi
+        sysfs_report json
+        ;;
+    status)
+        if command -v sensors >/dev/null 2>&1; then
+            out=$(sensors 2>/dev/null || true)
+            if [ -n "$out" ]; then
+                printf '%s\n' "$out"
+                exit 0
+            fi
+        fi
+        sysfs_report status
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+    *)
+        printf '%s\n' "lerp-sensors: unknown command: $1" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,122 @@
+#!/bin/sh
+# Battery status and charge threshold via /sys/class/power_supply/BAT* (no privilege escalation).
+set -eu
+
+ROOT="${LERP_SYSFS_ROOT:-}"
+
+die() {
+    printf '%s\n' "lerp-battery: $1" >&2
+    exit "${2:-1}"
+}
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-battery <command> [value]
+
+  status           show charge and power state for every battery
+  threshold        read the charge-control end threshold
+  threshold N      set it to N percent (0..100), when the kernel allows it
+  --help           show this help
+
+LERP_SYSFS_ROOT may point at a temporary sysfs root for testing.
+EOF
+}
+
+read_value() {
+    [ -r "$1" ] && cat "$1" 2>/dev/null || true
+}
+
+status() {
+    found=0
+    for bat in "$ROOT"/sys/class/power_supply/BAT*; do
+        [ -d "$bat" ] || continue
+        found=1
+        name=${bat##*/}
+        capacity=$(read_value "$bat/capacity")
+        state=$(read_value "$bat/status")
+        power_w=''
+        raw=$(read_value "$bat/power_now")
+        case "$raw" in
+            ''|*[!0-9]*) ;;
+            *) power_w=$(( (raw + 500000) / 1000000 )) ;;
+        esac
+        if [ -z "$power_w" ]; then
+            current=$(read_value "$bat/current_now")
+            voltage=$(read_value "$bat/voltage_now")
+            case "$current" in ''|*[!0-9-]*) current='' ;; esac
+            case "$voltage" in ''|*[!0-9-]*) voltage='' ;; esac
+            if [ -n "$current" ] && [ -n "$voltage" ]; then
+                power_w=$((current * voltage / 1000000000000))
+            fi
+        fi
+        printf '%s: %s%%' "$name" "${capacity:-?}"
+        [ -n "$state" ] && printf ' (%s)' "$state"
+        [ -n "$power_w" ] && [ "$power_w" -gt 0 ] && printf ' %s W' "$power_w"
+        printf '\n'
+    done
+    [ "$found" = 1 ] || die "no battery found under /sys/class/power_supply/BAT*."
+}
+
+threshold() {
+    value=${1:-}
+    if [ -n "$value" ]; then
+        case "$value" in
+            *[!0-9]*) die "threshold must be a whole number 0..100." 2 ;;
+        esac
+        [ "$value" -le 100 ] || die "threshold must be between 0 and 100." 2
+    fi
+
+    found=0
+    unsupported=0
+    for bat in "$ROOT"/sys/class/power_supply/BAT*; do
+        [ -d "$bat" ] || continue
+        found=1
+        name=${bat##*/}
+        file="$bat/charge_control_end_threshold"
+        if [ ! -e "$file" ]; then
+            printf '%s: unsupported (no charge_control_end_threshold; expected at %s)\n' "$name" "$file" >&2
+            unsupported=1
+            continue
+        fi
+        if [ -z "$value" ]; then
+            printf '%s: %s%%\n' "$name" "$(read_value "$file")"
+            continue
+        fi
+        if [ ! -w "$file" ]; then
+            printf '%s: unsupported (not writable: %s)\n' "$name" "$file" >&2
+            unsupported=1
+            continue
+        fi
+        if ! printf '%s\n' "$value" > "$file" 2>/dev/null; then
+            printf '%s: unsupported (write failed: %s)\n' "$name" "$file" >&2
+            unsupported=1
+            continue
+        fi
+        printf '%s: %s%%\n' "$name" "$(read_value "$file")"
+    done
+
+    [ "$found" = 1 ] || die "no battery found under /sys/class/power_supply/BAT*."
+    [ "$unsupported" = 0 ] || exit 1
+}
+
+case "${1:-}" in
+    --help|-h|help)
+        usage
+        ;;
+    status)
+        status
+        ;;
+    threshold)
+        shift
+        threshold "$@"
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+    *)
+        printf '%s\n' "lerp-battery: unknown command: $1" >&2
+        usage >&2
+        exit 2
+        ;;
+esac
