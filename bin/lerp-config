@@ -1,0 +1,106 @@
+#!/bin/sh
+# Read and write the Lerp configuration store through the running shell's IPC.
+set -eu
+
+die() {
+    printf '%s\n' "lerp-config: $1" >&2
+    exit "${2:-1}"
+}
+
+usage() {
+    cat <<'EOF'
+lerp-config: read and write the one configuration store.
+
+The running shell owns ~/.config/lerp/config.json. This CLI never parses
+or writes that file itself; it calls the shell's `config` IPC, so schema
+validation, type coercion, debouncing and atomic writes stay in one place.
+
+  lerp-config get bar accent        # live value from the running store
+  lerp-config set bar accent '#0a84ff'
+  lerp-config reset dock
+  lerp-config list dock             # embedded schema defaults, not live state
+  lerp-config schema                # top-level section/key roster only
+  lerp-config open [page]
+
+`get` reads the live store. `list` prints the embedded schema defaults and
+`schema` prints the top-level key roster, not types or ranges. Writes need a
+running Lerp; start it with `lerp-start`.
+EOF
+}
+
+need_shell() {
+    command -v qs >/dev/null 2>&1 || die "qs (Quickshell) is not installed"
+    qs -c Lerp ipc show >/dev/null 2>&1 || die "Lerp is not running; start it with lerp-start"
+}
+
+ipc() {
+    qs -c Lerp ipc call "$@"
+}
+
+json_rows() {
+    jq -r 'to_entries | sort_by(.key)[] |
+        "\(.key) = \(.value | if type == "object" or type == "array" then tojson else tostring end)"'
+}
+
+[ $# -ge 1 ] || { usage; exit 2; }
+
+cmd=$1
+shift
+
+case "$cmd" in
+    get)
+        [ $# -eq 2 ] || { usage; exit 2; }
+        need_shell
+        ipc config get "$1" "$2"
+        printf '\n'
+        ;;
+    set)
+        [ $# -ge 3 ] || { usage; exit 2; }
+        section=$1; key=$2; shift 2; value=$*
+        need_shell
+        result=$(ipc config set "$section" "$key" "$value") || exit 1
+        [ "$result" != false ] ||
+            die "$section.$key was rejected (unknown key, wrong type or out of range)"
+        ;;
+    reset)
+        [ $# -eq 1 ] || { usage; exit 2; }
+        need_shell
+        result=$(ipc config reset "$1") || exit 1
+        [ "$result" != false ] ||
+            die "reset of $1 failed or was incomplete; check Settings diagnostics"
+        ;;
+    list)
+        [ $# -le 1 ] || { usage; exit 2; }
+        need_shell
+        if [ $# -eq 0 ]; then
+            for section in $(ipc config sections | tr ',' ' '); do
+                printf '%s:\n' "$section"
+                ipc config list "$section" | json_rows | sed 's/^/  /'
+            done
+        else
+            ipc config list "$1" | json_rows
+        fi
+        ;;
+    schema)
+        [ $# -eq 0 ] || { usage; exit 2; }
+        need_shell
+        ipc config schema | jq -S .
+        ;;
+    open)
+        [ $# -le 1 ] || { usage; exit 2; }
+        need_shell
+        if [ $# -eq 1 ]; then
+            ipc settings pane "$1"
+        else
+            ipc settings open
+        fi
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        printf '%s\n' "lerp-config: unknown command: $cmd" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

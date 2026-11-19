@@ -1,0 +1,29 @@
+#!/bin/sh
+# Inspect and apply Lerp colour schemes via lerp-dev.
+set -eu
+
+self=$0
+if command -v readlink >/dev/null 2>&1; then
+    resolved=$(readlink -f -- "$self" 2>/dev/null || true)
+    [ -n "$resolved" ] && self=$resolved
+fi
+dir=$(CDPATH='' cd -- "$(dirname -- "$self")" && pwd)
+root=$(CDPATH='' cd -- "$dir/.." 2>/dev/null && pwd || true)
+
+for _c in \
+    "${XDG_DATA_HOME:-$HOME/.local/share}/lerp/lib/lerp-common.sh" \
+    "${root:+$root/lib/lerp-common.sh}"; do
+    if [ -n "$_c" ] && [ -r "$_c" ]; then
+        # shellcheck source=/dev/null
+        . "$_c"
+        break
+    fi
+done
+
+if ! dev=$(lerp_find_dev "$root" 1 0); then
+    printf '%s\n' "lerp-theme: lerp-dev not found (run tools/build-dev.sh or install.sh)" >&2
+    exit 127
+fi
+
+export LERP_THEME_SELF="$self"
+exec "$dev" theme "$@"

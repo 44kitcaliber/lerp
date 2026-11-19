@@ -1,0 +1,127 @@
+#!/bin/sh
+# Accessibility helpers via the running Lerp shell's config IPC (never writes config.json directly).
+set -eu
+
+NAME="${LERP_NAME:-Lerp}"
+
+die() {
+    printf '%s\n' "lerp-a11y: $1" >&2
+    exit "${2:-1}"
+}
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-a11y <command> [value]
+
+  status                         show the accessibility state of the shell
+  orca                           launch Orca (fails cleanly when not installed)
+  high-contrast on|off|toggle    switch the high-contrast UI tokens
+  reduce-motion on|off|toggle    switch reduced motion
+  --help                         show this help
+
+The shell must be running for the setting commands. See also:
+  lerp-ime status            input method status
+EOF
+}
+
+shell_get() {
+    qs -c "$NAME" ipc call config get bar "$1" 2>/dev/null
+}
+
+shell_set() {
+    result=$(qs -c "$NAME" ipc call config set bar "$1" "$2" 2>/dev/null) ||
+        die "could not write $1; is Lerp running?"
+    [ "$result" != false ] || die "the shell rejected $1"
+}
+
+bool_label() {
+    case "${1:-}" in
+        true) printf 'on\n' ;;
+        false) printf 'off\n' ;;
+        *) printf 'unknown\n' ;;
+    esac
+}
+
+status() {
+    hc=''
+    if command -v qs >/dev/null 2>&1; then
+        hc=$(shell_get highContrast || true)
+    fi
+    if [ -n "$hc" ]; then
+        printf 'shell: running (%s)\n' "$NAME"
+        printf 'high contrast: %s\n' "$(bool_label "$hc")"
+        printf 'reduce motion: %s\n' "$(bool_label "$(shell_get reduceMotion || true)")"
+    else
+        if command -v qs >/dev/null 2>&1; then
+            printf 'shell: not running (%s)\n' "$NAME"
+        else
+            printf 'shell: qs not found\n'
+        fi
+        printf 'high contrast: unknown (Lerp is not running)\n'
+        printf 'reduce motion: unknown (Lerp is not running)\n'
+    fi
+    if command -v orca >/dev/null 2>&1; then
+        printf 'orca: installed\n'
+    else
+        printf 'orca: not installed\n'
+    fi
+}
+
+set_switch() {
+    key=$1
+    value=$2
+    label=$3
+    case "$value" in
+        on|off|toggle) ;;
+        *)
+            printf '%s\n' "usage: lerp-a11y $label on|off|toggle" >&2
+            exit 2
+            ;;
+    esac
+    command -v qs >/dev/null 2>&1 && [ -n "$(shell_get highContrast)" ] ||
+        die "Lerp is not running (no IPC endpoint for $NAME)."
+    if [ "$value" = toggle ]; then
+        current=$(shell_get "$key") || exit 1
+        case "$current" in
+            true) value=off ;;
+            false) value=on ;;
+            *) die "cannot read $key from the shell." ;;
+        esac
+    fi
+    bool=false
+    [ "$value" = on ] && bool=true
+    shell_set "$key" "$bool"
+    printf '%s: %s\n' "$label" "$value"
+}
+
+case "${1:-}" in
+    --help|-h|help)
+        usage
+        ;;
+    status)
+        status
+        ;;
+    orca)
+        shift
+        command -v orca >/dev/null 2>&1 ||
+            die "orca is not installed. Install the Orca screen reader (package: orca)."
+        exec orca "$@"
+        ;;
+    high-contrast)
+        shift
+        set_switch highContrast "${1:-}" high-contrast
+        ;;
+    reduce-motion)
+        shift
+        set_switch reduceMotion "${1:-}" reduce-motion
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+    *)
+        printf '%s\n' "lerp-a11y: unknown command: $1" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,47 @@
+#!/bin/sh
+# Switch the shell bar profile via IPC and restart the shell.
+set -u
+
+case "${1:-}" in
+  full|lite) mode=$1 ;;
+  *)
+    printf '%s\n' 'usage: lerp-profile full|lite'
+    exit 2
+    ;;
+esac
+
+qs_path=$(command -v qs 2>/dev/null) || qs_path=
+if [ -z "$qs_path" ] || [ ! -x "$qs_path" ]; then
+  printf '%s\n' 'lerp-profile: qs (Quickshell) is not installed' >&2
+  exit 1
+fi
+
+if ! qs -c Lerp ipc show >/dev/null 2>&1; then
+  printf '%s\n' 'lerp-profile: Lerp is not running; start it with lerp-start' >&2
+  exit 1
+fi
+
+set_result=$(qs -c Lerp ipc call config set bar profile "$mode") || exit 1
+if [ "$set_result" = false ]; then
+  printf 'lerp-profile: the shell rejected profile=%s\n' "$mode" >&2
+  exit 1
+fi
+
+qs -c Lerp ipc call config flush >/dev/null || exit $?
+printf 'profile: %s\n' "$mode"
+
+name=${LERP_NAME:-Lerp}
+SHELL_PATTERN="(^|/)(qs|quickshell)( .*)? (-c|--config) $name( |\$)"
+if command -v pgrep >/dev/null 2>&1; then
+  shell_pids=$(pgrep -u "$(id -u)" -f "$SHELL_PATTERN" 2>/dev/null || true)
+  supervisor_pids=$(pgrep -u "$(id -u)" -f '(^|/)lerp-start( |$)' 2>/dev/null || true)
+  for pid in $supervisor_pids $shell_pids; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+fi
+
+sleep 2 || exit $?
+
+if command -v setsid >/dev/null 2>&1; then
+  setsid sh "${XDG_BIN_HOME:-$HOME/.local/bin}/lerp-start" </dev/null >/dev/null 2>&1 &
+fi

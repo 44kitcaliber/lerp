@@ -1,0 +1,118 @@
+#!/bin/sh
+# Query and control the optional fcitx5 input method daemon.
+set -eu
+
+die() {
+    printf '%s\n' "lerp-ime: $1" >&2
+    exit "${2:-1}"
+}
+
+usage() {
+    cat <<'EOF'
+Usage: lerp-ime <command>
+
+  status    show whether fcitx5 is installed and running
+  toggle    switch the input method on/off (fcitx5-remote -t)
+  reload    reload the fcitx5 configuration
+  start     start the fcitx5 daemon
+  setup     print the packages and environment variables to install
+  --help    show this help
+EOF
+}
+
+require_fcitx5() {
+    command -v fcitx5 >/dev/null 2>&1 || die "fcitx5 is not installed. Run 'lerp-ime setup'."
+}
+
+running() {
+    pgrep -x fcitx5 >/dev/null 2>&1
+}
+
+status() {
+    if ! command -v fcitx5 >/dev/null 2>&1; then
+        printf 'fcitx5: not installed\n'
+        return 0
+    fi
+    is_running=0
+    if running; then
+        is_running=1
+        printf 'fcitx5: running\n'
+    else
+        printf 'fcitx5: installed, not running\n'
+    fi
+    if ! command -v fcitx5-remote >/dev/null 2>&1; then
+        printf 'fcitx5-remote: missing\n'
+    elif [ "$is_running" = 1 ]; then
+        case "$(fcitx5-remote 2>/dev/null || true)" in
+            0) state="closed (no input context)" ;;
+            1) state="active" ;;
+            2) state="inactive" ;;
+            *) state="unknown" ;;
+        esac
+        printf 'input method: %s\n' "$state"
+    fi
+}
+
+start() {
+    require_fcitx5
+    if running; then
+        printf 'fcitx5: already running\n'
+        return 0
+    fi
+    fcitx5 -d >/dev/null 2>&1 || die "fcitx5 failed to start."
+    printf 'fcitx5: started\n'
+}
+
+toggle() {
+    require_fcitx5
+    command -v fcitx5-remote >/dev/null 2>&1 || die "fcitx5-remote is missing; reinstall fcitx5."
+    running || die "fcitx5 is not running. Run 'lerp-ime start'."
+    fcitx5-remote -t >/dev/null 2>&1 || die "fcitx5-remote -t failed."
+    printf 'fcitx5: toggled\n'
+}
+
+reload() {
+    require_fcitx5
+    running || die "fcitx5 is not running."
+    if command -v fcitx5-remote >/dev/null 2>&1 && fcitx5-remote -r >/dev/null 2>&1; then
+        printf 'fcitx5: configuration reloaded\n'
+    elif pkill -USR1 -x fcitx5 >/dev/null 2>&1; then
+        printf 'fcitx5: reload signal sent\n'
+    else
+        die "fcitx5 is not running."
+    fi
+}
+
+setup() {
+    cat <<'EOF'
+Install fcitx5 (package names differ by distribution):
+  fcitx5 fcitx5-gtk fcitx5-qt fcitx5-configtool
+
+Add these to ${XDG_CONFIG_HOME:-$HOME/.config}/lerp/env after installing:
+  export GTK_IM_MODULE=fcitx
+  export QT_IM_MODULE=fcitx
+  export XMODIFIERS=@im=fcitx
+  export SDL_IM_MODULE=fcitx
+
+Then restart the session (or run 'lerp-ime start'). The Lerp Hyprland
+module starts fcitx5 automatically only when the fcitx5 command exists.
+EOF
+}
+
+case "${1:-}" in
+    --help|-h|help) usage ;;
+    status) status ;;
+    toggle) toggle ;;
+    reload) reload ;;
+    start) start ;;
+    setup) setup ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+    *)
+        printf '%s\n' "lerp-ime: unknown command: $1" >&2
+        usage >&2
+        exit 2
+        ;;
+esac
