@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+
+command -v hyprctl >/dev/null 2>&1 || exit 1
+
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+state="${XDG_STATE_HOME:-$HOME/.local/state}"
+
+bars=true
+if [ -f "$state/hypr-titlebars" ] && [ -r "$state/hypr-titlebars" ]; then
+    val=$(tr -d '[:space:]' < "$state/hypr-titlebars")
+    [ "$val" = "0" ] && bars=false
+fi
+
+buttons=0
+if [ -f "$cfg/lerp/config.json" ] && \
+   grep -Eq '"trafficLights"[[:space:]]*:[[:space:]]*"flat"' "$cfg/lerp/config.json"; then
+    buttons=1
+fi
+
+read_list() {
+    [ -f "$1" ] || return 0
+    _out=""
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        [ -n "$_line" ] || continue
+        if [ -n "$_out" ]; then
+            _out="$_out,$_line"
+        else
+            _out="$_line"
+        fi
+    done < "$1"
+    [ -n "$_out" ] || return 0
+    printf '%s\n' "$_out" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+hidden=$(read_list "$cfg/lerp/titlebars-hidden")
+forced=$(read_list "$cfg/lerp/titlebars-forced")
+
+hyprctl eval "hl.config({ plugin = { hyprdecor = { bars = $bars, always = true, height = 28, font_family = \"Inter\", font_size = 13, font_weight = 600, dark_text = \"rgba(ffffffff)\", light_text = \"rgba(000000ff)\", buttons_style = $buttons } } })" >/dev/null 2>&1 || exit 1
+hyprctl eval "hl.plugin.hyprdecor.hidden_for(\"$hidden\")" >/dev/null 2>&1 || exit 1
+hyprctl eval "hl.plugin.hyprdecor.forced_for(\"$forced\")" >/dev/null 2>&1 || exit 1

@@ -1,0 +1,76 @@
+#!/bin/sh
+# lerp-window-doctor -- read-only snapshot of Hyprland window and focus state.
+
+for tool in hyprctl jq; do
+    if ! [ -x "$(command -v "$tool" 2>/dev/null)" ]; then
+        printf '%s not found\n' "$tool" >&2
+        exit 1
+    fi
+done
+
+printf '%s\n' '== active window =='
+active=$(hyprctl activewindow -j 2>/dev/null)
+if [ -z "$active" ]; then
+    printf '%s\n' '  (no compositor answer -- is HYPRLAND_INSTANCE_SIGNATURE right?)'
+else
+    verdict=$(printf '%s' "$active" | jq -r 'if type == "object" and has("address") then "window" else "none" end') || exit $?
+    if [ "$verdict" = none ]; then
+        printf '%s\n' '  (none)'
+    else
+        printf '%s' "$active" | jq -r '
+            "  \(.title // "" | tostring)  [\(.class // "" | tostring)]  at \(.at | tojson) \(.size | tojson)  float=\(.floating | tojson)  xwayland=\(.xwayland | tojson)"
+        '
+    fi
+fi
+
+printf '%s\n' '== clients (the order is what Hyprland reports; mapped/hidden matter) =='
+clients=$(hyprctl clients -j 2>/dev/null)
+if [ -z "$clients" ]; then
+    printf '%s\n' '  (no compositor answer)'
+else
+    printf '%s' "$clients" | jq -r '
+        to_entries[] | .key as $i | .value as $c | [
+            $i,
+            (($c.title // $c.class // "?") | tostring | .[:38]),
+            ($c.workspace.id // "" | tostring),
+            ($c.at | tojson),
+            ($c.size | tojson),
+            (if $c.mapped then "True" else "False" end),
+            (if $c.hidden then "True" else "False" end),
+            (if $c.floating then "True" else "False" end),
+            (if $c.pinned then "True" else "False" end),
+            ($c.xwayland | tojson)
+        ] | @tsv
+    ' | awk -F '\t' '{ printf "  %2d %-38s ws%-3s at %-12s %-12s mapped=%-5s hidden=%-5s float=%-5s pin=%-5s x11=%s\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 }'
+fi
+
+printf '%s\n' '== layer surfaces (top/overlay layers above windows can eat clicks) =='
+layers=$(hyprctl layers -j 2>/dev/null)
+if [ -z "$layers" ]; then
+    printf '%s\n' '  (no compositor answer)'
+else
+    printf '%s' "$layers" | jq -r '
+        .[] | .levels | to_entries[] | .key as $level | .value[] | [
+            $level,
+            (.namespace // "" | tostring),
+            (.x // "" | tostring),
+            (.y // "" | tostring),
+            (.w // "" | tostring),
+            (.h // "" | tostring)
+        ] | @tsv
+    ' | awk -F '\t' '{ printf "  %-8s %-14s x=%-6s y=%-6s %sx%s\n", $1, $2, $3, $4, $5, $6 }'
+fi
+
+printf '%s\n' '== focus / input options =='
+for opt in misc:focus_on_activate input:follow_mouse input:focus_on_close misc:mouse_move_focuses_monitor; do
+    value=$(hyprctl getoption "$opt" 2>/dev/null | head -n 1)
+    if [ -n "$value" ]; then
+        printf '  %-34s %s\n' "$opt" "$value"
+    else
+        printf '  %-34s\n' "$opt"
+    fi
+done
+
+printf '%s\n' '== plugin =='
+hyprctl plugin list 2>/dev/null | grep -E 'Plugin|Version|Description' | sed 's/^/  /'
+exit 0

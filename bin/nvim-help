@@ -1,0 +1,33 @@
+#!/bin/sh
+# Open Neovim help in a floating terminal titled "nvim-help".
+set -eu
+
+title="nvim-help"
+editor="${LERP_EDITOR:-nvim}"
+
+if ! command -v "$editor" >/dev/null 2>&1; then
+    printf '%s\n' "nvim-help: $editor is not installed" >&2
+    exit 1
+fi
+
+term=""
+for candidate in ${LERP_TERMINAL:+"$LERP_TERMINAL"} kitty foot alacritty wezterm ghostty konsole; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        term=$candidate
+        break
+    fi
+done
+
+if [ -z "$term" ]; then
+    printf '%s\n' "nvim-help: no terminal found (set LERP_TERMINAL)" >&2
+    exit 1
+fi
+
+case "$term" in
+    kitty) exec kitty --title "$title" "$editor" -c help ;;
+    foot) exec foot --title="$title" "$editor" -c help ;;
+    alacritty|konsole) exec "$term" --title "$title" -e "$editor" -c help ;;
+    wezterm) exec wezterm start --class "$title" -- "$editor" -c help ;;
+    ghostty) exec ghostty --title="$title" -e "$editor" -c help ;;
+    *) exec "$term" -e "$editor" -c help ;;
+esac

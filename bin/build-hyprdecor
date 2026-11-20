@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+script_path=$0
+if command -v readlink >/dev/null 2>&1; then
+    resolved=$(readlink -f "$0" 2>/dev/null || true)
+    [ -n "$resolved" ] && script_path=$resolved
+fi
+script_dir=$(CDPATH= cd -- "$(dirname -- "$script_path")" && pwd)
+repo_root=$(dirname -- "$script_dir")
+
+if [ -n "${HYPRDECOR_DIR:-}" ]; then
+    src=$HYPRDECOR_DIR
+elif [ -n "${LERP_RICE_SRC:-}" ]; then
+    src=$LERP_RICE_SRC
+elif [ -x "$data/lerp/hyprdecor/build.sh" ]; then
+    src="$data/lerp/hyprdecor"
+elif [ -x "$repo_root/../hyprdecor/build.sh" ]; then
+    src="$repo_root/../hyprdecor"
+else
+    src="$data/lerp/hyprdecor"
+fi
+
+if [ ! -x "$src/build.sh" ]; then
+    printf 'build-hyprdecor: plugin source not found at %s\n' "$src" >&2
+    printf 'Run ./install.sh or set HYPRDECOR_DIR to the plugin source directory.\n' >&2
+    exit 1
+fi
+
+exec sh "$src/build.sh" "$@"

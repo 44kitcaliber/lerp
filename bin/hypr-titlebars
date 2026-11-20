@@ -1,0 +1,33 @@
+#!/bin/sh
+# Toggle window-plugin title bars and persist the requested state.
+set -u
+
+state_dir=${XDG_STATE_HOME:-${HOME:-}/.local/state}
+bin_dir=${XDG_BIN_HOME:-${HOME:-}/.local/bin}
+
+# Anything other than literal "true" counts as hidden, so toggle to shown.
+bars=$(hyprctl getoption plugin:hyprdecor:bars 2>/dev/null |
+    awk '$1 == "bool:" { print $2; exit }') || exit $?
+
+if [ "$bars" = true ]; then
+    value=0
+    body=hidden
+else
+    value=1
+    body=shown
+fi
+
+# Persist before applying so a fallback reload reads the new state.
+mkdir -p "$state_dir" || exit $?
+printf '%s\n' "$value" >"$state_dir/hypr-titlebars" || exit $?
+
+if ! "$bin_dir/hyprdecor-apply" >/dev/null 2>&1; then
+    if [ -x "$bin_dir/lerp-reload" ]; then
+        "$bin_dir/lerp-reload" >/dev/null 2>&1 || :
+    else
+        printf '%s\n' 'hypr-titlebars: cannot apply title-bar state; install lerp-reload' >&2
+        exit 1
+    fi
+fi
+
+notify-send -a Windows "Window title bars" "$body" 2>/dev/null || :

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Dock click: focus, minimize, hide, or restore one window.
+# Usage: dock-app-click <window-address>
+set -u
+
+raw=${1:-}
+case "${2:-}" in
+    0[xX]*) raw=$2 ;;
+esac
+address=$(printf '%s' "$raw" | tr 'A-Z' 'a-z') || exit 1
+[ -n "$address" ] || exit 0
+
+clients=$(hyprctl clients -j)
+record=$(printf '%s\n' "$clients" | jq -r --arg address "$address" '
+    [.[] | select(((.address // "") | ascii_downcase) == $address)][0]
+    | if . == null then empty
+      else
+        (if (.minimized | type) == "boolean" then (.minimized | tostring) else "none" end),
+        (.workspace.name // "")
+      end
+') || exit 1
+
+minimized=$(printf '%s\n' "$record" | sed -n '1p') || exit 1
+workspace=$(printf '%s\n' "$record" | sed -n '2p') || exit 1
+
+if [ "$minimized" = true ]; then
+    dispatch="hl.dsp.focus({ window = \"address:$address\" })"
+elif [ "$workspace" = "special:minimized" ]; then
+    ws_id=$(hyprctl activeworkspace -j | jq -r '.id') || exit 1
+    dispatch="hl.dsp.window.move({ workspace = $ws_id, follow = true, window = \"address:$address\" })"
+else
+    active=$(hyprctl activewindow -j | jq -r '(.address // "") | ascii_downcase') || exit 1
+    if [ "$active" != "$address" ]; then
+        dispatch="hl.dsp.focus({ window = \"address:$address\" })"
+    elif [ "$minimized" = false ]; then
+        dispatch="hl.dsp.window.minimize({ action = \"set\", window = \"address:$address\" })"
+    else
+        dispatch="hl.dsp.window.move({ workspace = \"special:minimized\", follow = false, window = \"address:$address\" })"
+    fi
+fi
+
+exec hyprctl dispatch "$dispatch" >/dev/null
