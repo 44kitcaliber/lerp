@@ -1,0 +1,21 @@
+#!/bin/sh
+# Fake notify-send: log argv, optional stdout, exit B4_NOTIFY_STATUS.
+set -u
+: "${B4_LOG:?B4_LOG must point at the harness log directory}"
+
+{
+    printf 'notify-send'
+    for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+    printf '\n'
+} >>"$B4_LOG/notify-send.calls"
+{
+    printf 'notify-send'
+    for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+    printf '\n'
+} >>"$B4_LOG/events"
+
+if [ -n "${B4_NOTIFY_STDOUT:-}" ]; then
+    printf '%s\n' "$B4_NOTIFY_STDOUT"
+fi
+
+exit "${B4_NOTIFY_STATUS:-0}"

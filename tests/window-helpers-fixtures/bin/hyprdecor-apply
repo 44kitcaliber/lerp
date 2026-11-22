@@ -1,0 +1,30 @@
+#!/bin/sh
+# Fake hyprdecor-apply. Logs argv, optionally records the title-bar state
+# file exactly as it is at call time, then exits with B4_APPLY_STATUS.
+set -u
+: "${B4_LOG:?B4_LOG must point at the harness log directory}"
+
+{
+    printf 'hyprdecor-apply'
+    for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+    printf '\n'
+} >>"$B4_LOG/hyprdecor-apply.calls"
+{
+    printf 'hyprdecor-apply'
+    for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+    printf '\n'
+} >>"$B4_LOG/events"
+
+if [ -n "${B4_APPLY_SNAPSHOT:-}" ]; then
+    _b4_state="${XDG_STATE_HOME:-${HOME:-}/.local/state}/hypr-titlebars"
+    if [ -f "$_b4_state" ]; then
+        : >"$B4_APPLY_SNAPSHOT"
+        while IFS= read -r _b4_line || [ -n "$_b4_line" ]; do
+            printf '%s\n' "$_b4_line"
+        done <"$_b4_state" >>"$B4_APPLY_SNAPSHOT"
+    else
+        printf 'ABSENT\n' >"$B4_APPLY_SNAPSHOT"
+    fi
+fi
+
+exit "${B4_APPLY_STATUS:-0}"

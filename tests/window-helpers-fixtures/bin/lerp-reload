@@ -1,0 +1,17 @@
+#!/bin/sh
+# Fake lerp-reload: log the call and exit with B4_RELOAD_STATUS.
+set -u
+: "${B4_LOG:?B4_LOG must point at the harness log directory}"
+
+{
+    printf 'lerp-reload'
+    for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+    printf '\n'
+} >>"$B4_LOG/lerp-reload.calls"
+{
+    printf 'lerp-reload'
+    for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+    printf '\n'
+} >>"$B4_LOG/events"
+
+exit "${B4_RELOAD_STATUS:-0}"

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Fake pgrep: log the attempt, never report a real process. Guards the harness
+# against accidentally inspecting the user's live session.
+set -u
+: "${B4_LOG:?B4_LOG must point at the harness log directory}"
+
+{
+    printf 'pgrep'
+    for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+    printf '\n'
+} >>"$B4_LOG/pgrep.calls"
+{
+    printf 'pgrep'
+    for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+    printf '\n'
+} >>"$B4_LOG/events"
+
+exit 1

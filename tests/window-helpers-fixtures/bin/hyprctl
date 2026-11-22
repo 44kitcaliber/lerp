@@ -1,0 +1,90 @@
+#!/bin/sh
+# Fake hyprctl for the b4 small-Hyprland harness. Never talks to a compositor.
+# Every argv is appended to $B4_LOG/{hyprctl.calls,events}; inputs are read from
+# $B4_STATE so a test can drive the decision tree and the bar option.
+set -u
+: "${B4_LOG:?B4_LOG must point at the harness log directory}"
+: "${B4_STATE:?B4_STATE must point at the fixture input directory}"
+
+_b4_log() {
+    _b4_tool=$1
+    shift
+    {
+        printf '%s' "$_b4_tool"
+        for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+        printf '\n'
+    } >>"$B4_LOG/hyprctl.calls"
+    {
+        printf '%s' "$_b4_tool"
+        for _b4_arg in "$@"; do printf '\t%s' "$_b4_arg"; done
+        printf '\n'
+    } >>"$B4_LOG/events"
+}
+_b4_log hyprctl "$@"
+
+# Print a fixture file line by line using shell builtins only, so the
+# missing-tool tests can run with a PATH that has no coreutils.
+_b4_print_file() {
+    [ -f "$1" ] || return 0
+    while IFS= read -r _b4_line || [ -n "$_b4_line" ]; do
+        printf '%s\n' "$_b4_line"
+    done <"$1"
+}
+
+_b4_first_line() {
+    _b4_value=
+    [ -f "$1" ] && IFS= read -r _b4_value <"$1"
+    printf '%s' "$_b4_value"
+}
+
+_b4_status() {
+    eval "_b4_s=\${$1:-0}"
+    [ "$_b4_s" = 0 ] || exit "$_b4_s"
+}
+
+case "${1:-}" in
+    clients)
+        _b4_status B4_HYPRCTL_CLIENTS_STATUS
+        _b4_print_file "$B4_STATE/clients.json"
+        ;;
+    activewindow)
+        _b4_status B4_HYPRCTL_ACTIVEWINDOW_STATUS
+        if [ -f "$B4_STATE/activewindow.json" ]; then
+            _b4_print_file "$B4_STATE/activewindow.json"
+        else
+            printf '{"address":"%s"}\n' "$(_b4_first_line "$B4_STATE/activewindow.address")"
+        fi
+        ;;
+    activeworkspace)
+        _b4_status B4_HYPRCTL_ACTIVEWORKSPACE_STATUS
+        if [ -f "$B4_STATE/activeworkspace.json" ]; then
+            _b4_print_file "$B4_STATE/activeworkspace.json"
+        else
+            printf '{"id":%s}\n' "$(_b4_first_line "$B4_STATE/activeworkspace.id")"
+        fi
+        ;;
+    getoption)
+        _b4_status B4_HYPRCTL_GETOPTION_STATUS
+        _b4_print_file "$B4_STATE/getoption.out"
+        ;;
+    dispatch)
+        if [ "${B4_HYPRCTL_DISPATCH_STATUS:-0}" != 0 ]; then
+            exit "$B4_HYPRCTL_DISPATCH_STATUS"
+        fi
+        if [ -n "${B4_HYPRCTL_DISPATCH_FAIL:-}" ]; then
+            case "${2:-}" in
+                *"$B4_HYPRCTL_DISPATCH_FAIL"*)
+                    exit "${B4_HYPRCTL_DISPATCH_FAIL_STATUS:-1}"
+                    ;;
+            esac
+        fi
+        ;;
+    reload | eval)
+        # These must never be requested by the two helpers under test.
+        exit 1
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+exit 0
