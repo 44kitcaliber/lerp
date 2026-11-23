@@ -1,0 +1,71 @@
+#!/bin/sh
+# Wire user-level XDG Desktop Portal routing for Lerp (GlobalShortcuts,
+# RemoteDesktop, Wallpaper, Background -> lerp; Secret -> gnome-keyring).
+set -eu
+
+XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-"$HOME/.config"}
+XDG_DATA_HOME=${XDG_DATA_HOME:-"$HOME/.local/share"}
+
+pdir="$XDG_DATA_HOME/lerp/portals"
+mkdir -p "$pdir"
+for f in /usr/share/xdg-desktop-portal/portals/*.portal; do
+    [ -f "$f" ] && ln -sf "$f" "$pdir/$(basename "$f")"
+done
+
+cat > "$pdir/lerp.portal" <<'EOF'
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.lerp
+Interfaces=org.freedesktop.impl.portal.GlobalShortcuts;org.freedesktop.impl.portal.RemoteDesktop;org.freedesktop.impl.portal.Wallpaper;org.freedesktop.impl.portal.Background
+UseIn=Hyprland;hyprlerp;wlroots
+EOF
+
+mkdir -p "$XDG_CONFIG_HOME/xdg-desktop-portal"
+cat > "$XDG_CONFIG_HOME/xdg-desktop-portal/hyprland-portals.conf" <<'EOF'
+[preferred]
+default=hyprland;gtk
+org.freedesktop.impl.portal.GlobalShortcuts=lerp
+org.freedesktop.impl.portal.RemoteDesktop=lerp
+org.freedesktop.impl.portal.Wallpaper=lerp
+org.freedesktop.impl.portal.Background=lerp
+org.freedesktop.impl.portal.Secret=gnome-keyring
+EOF
+ln -sf "$XDG_CONFIG_HOME/xdg-desktop-portal/hyprland-portals.conf" "$pdir/hyprland-portals.conf"
+
+mkdir -p \
+    "$XDG_CONFIG_HOME/systemd/user" \
+    "$XDG_CONFIG_HOME/systemd/user/xdg-desktop-portal.service.d" \
+    "$XDG_DATA_HOME/dbus-1/services"
+
+cat > "$XDG_CONFIG_HOME/systemd/user/lerp-portal-globalshortcuts.service" <<'EOF'
+[Unit]
+Description=Lerp XDG Desktop Portal & ScreenSaver Backend
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.lerp
+ExecStart=%h/.local/bin/lerp-portal-globalshortcuts
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+
+cat > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.lerp.service" <<'EOF'
+[D-Bus Service]
+Name=org.freedesktop.impl.portal.desktop.lerp
+Exec=/bin/sh -c 'exec "${HOME}/.local/bin/lerp-portal-globalshortcuts"'
+SystemdService=lerp-portal-globalshortcuts.service
+EOF
+
+cat > "$XDG_CONFIG_HOME/systemd/user/xdg-desktop-portal.service.d/lerp-portal.conf" <<'EOF'
+[Service]
+Environment=XDG_DESKTOP_PORTAL_DIR=%h/.local/share/lerp/portals
+EOF
+
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user daemon-reload 2>/dev/null || true
+    systemctl --user enable --now lerp-portal-globalshortcuts.service 2>/dev/null || true
+    systemctl --user restart xdg-desktop-portal.service 2>/dev/null || true
+fi

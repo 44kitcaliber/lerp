@@ -1,0 +1,1400 @@
+#!/usr/bin/env python3
+# Lerp XDG Desktop Portal backend (GlobalShortcuts v2, RemoteDesktop v2,
+# Wallpaper, Background) plus a fallback org.freedesktop.ScreenSaver service.
+
+from __future__ import annotations
+
+import configparser
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+import uuid
+from pathlib import Path
+from typing import Any
+
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+BUS_NAME = "org.freedesktop.impl.portal.desktop.lerp"
+SCREENSAVER_BUS = "org.freedesktop.ScreenSaver"
+OBJECT_PATH = "/org/freedesktop/portal/desktop"
+GS_IFACE = "org.freedesktop.impl.portal.GlobalShortcuts"
+GLOBAL_APPID = "lerp-gs"
+
+GS_XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.GlobalShortcuts">
+    <method name="CreateSession">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="BindShortcuts">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a(sa{sv})" name="shortcuts" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="ListShortcuts">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="ConfigureShortcuts">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+    </method>
+    <signal name="Activated">
+      <arg type="o" name="session_handle" direction="out"/>
+      <arg type="s" name="shortcut_id" direction="out"/>
+      <arg type="t" name="timestamp" direction="out"/>
+      <arg type="a{sv}" name="options" direction="out"/>
+    </signal>
+    <signal name="Deactivated">
+      <arg type="o" name="session_handle" direction="out"/>
+      <arg type="s" name="shortcut_id" direction="out"/>
+      <arg type="t" name="timestamp" direction="out"/>
+      <arg type="a{sv}" name="options" direction="out"/>
+    </signal>
+    <signal name="ShortcutsChanged">
+      <arg type="o" name="session_handle" direction="out"/>
+      <arg type="a(sa{sv})" name="shortcuts" direction="out"/>
+    </signal>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>
+"""
+
+RD_XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.RemoteDesktop">
+    <method name="CreateSession">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="SelectDevices">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="Start">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="NotifyPointerMotion">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="d" name="dx" direction="in"/>
+      <arg type="d" name="dy" direction="in"/>
+    </method>
+    <method name="NotifyPointerMotionAbsolute">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="stream" direction="in"/>
+      <arg type="d" name="x" direction="in"/>
+      <arg type="d" name="y" direction="in"/>
+    </method>
+    <method name="NotifyPointerButton">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="i" name="button" direction="in"/>
+      <arg type="u" name="state" direction="in"/>
+    </method>
+    <method name="NotifyPointerAxis">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="d" name="dx" direction="in"/>
+      <arg type="d" name="dy" direction="in"/>
+    </method>
+    <method name="NotifyPointerAxisDiscrete">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="axis" direction="in"/>
+      <arg type="i" name="steps" direction="in"/>
+    </method>
+    <method name="NotifyKeyboardKeycode">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="i" name="keycode" direction="in"/>
+      <arg type="u" name="state" direction="in"/>
+    </method>
+    <method name="NotifyKeyboardKeysym">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="i" name="keysym" direction="in"/>
+      <arg type="u" name="state" direction="in"/>
+    </method>
+    <method name="NotifyTouchDown">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="stream" direction="in"/>
+      <arg type="u" name="slot" direction="in"/>
+      <arg type="d" name="x" direction="in"/>
+      <arg type="d" name="y" direction="in"/>
+    </method>
+    <method name="NotifyTouchMotion">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="stream" direction="in"/>
+      <arg type="u" name="slot" direction="in"/>
+      <arg type="d" name="x" direction="in"/>
+      <arg type="d" name="y" direction="in"/>
+    </method>
+    <method name="NotifyTouchUp">
+      <arg type="o" name="session_handle" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="slot" direction="in"/>
+    </method>
+    <property name="AvailableDeviceTypes" type="u" access="read"/>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>
+"""
+
+WP_XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.Wallpaper">
+    <method name="SetWallpaperURI">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="s" name="uri" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+    </method>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>
+"""
+
+BG_XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.Background">
+    <method name="GetAppState">
+      <arg type="a{sv}" name="apps" direction="out"/>
+    </method>
+    <method name="NotifyBackground">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="name" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="EnableAutostart">
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="b" name="enable" direction="in"/>
+      <arg type="as" name="commandline" direction="in"/>
+      <arg type="u" name="flags" direction="in"/>
+      <arg type="b" name="result" direction="out"/>
+    </method>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>
+"""
+
+SS_XML = """
+<node>
+  <interface name="org.freedesktop.ScreenSaver">
+    <method name="Lock"/>
+    <method name="SimulateUserActivity"/>
+    <method name="GetActive"><arg type="b" name="active" direction="out"/></method>
+    <method name="GetActiveTime"><arg type="u" name="seconds" direction="out"/></method>
+    <method name="SetActive"><arg type="b" name="e" direction="in"/></method>
+    <method name="Inhibit">
+      <arg type="s" name="application_name" direction="in"/>
+      <arg type="s" name="reason_for_inhibit" direction="in"/>
+      <arg type="u" name="cookie" direction="out"/>
+    </method>
+    <method name="UnInhibit"><arg type="u" name="cookie" direction="in"/></method>
+    <signal name="ActiveChanged"><arg type="b" name="new_value" direction="out"/></signal>
+  </interface>
+</node>
+"""
+
+SESSION_XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.Session">
+    <method name="Close"/>
+    <signal name="Closed"/>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>
+"""
+
+REQUEST_XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.Request">
+    <method name="Close"/>
+  </interface>
+</node>
+"""
+
+MOD_MAP = {
+    "ctrl": ("CTRL", "CTRL", "Ctrl"),
+    "control": ("CTRL", "CTRL", "Ctrl"),
+    "primary": ("CTRL", "CTRL", "Ctrl"),
+    "alt": ("ALT", "ALT", "Alt"),
+    "mod1": ("ALT", "ALT", "Alt"),
+    "shift": ("SHIFT", "SHIFT", "Shift"),
+    "logo": ("LOGO", "SUPER", "Super"),
+    "super": ("LOGO", "SUPER", "Super"),
+    "meta": ("LOGO", "SUPER", "Super"),
+    "mod4": ("LOGO", "SUPER", "Super"),
+}
+MOD_ORDER = ("CTRL", "ALT", "SHIFT", "LOGO")
+
+KEY_ALIASES = {
+    "return": ("Return", "Return", "Return"),
+    "enter": ("Return", "Return", "Return"),
+    "space": ("space", "space", "Space"),
+    "tab": ("Tab", "Tab", "Tab"),
+    "backspace": ("BackSpace", "BackSpace", "Backspace"),
+    "escape": ("Escape", "Escape", "Esc"),
+    "esc": ("Escape", "Escape", "Esc"),
+    "delete": ("Delete", "Delete", "Delete"),
+    "del": ("Delete", "Delete", "Delete"),
+    "insert": ("Insert", "Insert", "Insert"),
+    "home": ("Home", "Home", "Home"),
+    "end": ("End", "End", "End"),
+    "page_up": ("Page_Up", "Prior", "Page Up"),
+    "prior": ("Page_Up", "Prior", "Page Up"),
+    "pageup": ("Page_Up", "Prior", "Page Up"),
+    "page_down": ("Page_Down", "Next", "Page Down"),
+    "next": ("Page_Down", "Next", "Page Down"),
+    "pagedown": ("Page_Down", "Next", "Page Down"),
+    "up": ("Up", "Up", "Up"),
+    "down": ("Down", "Down", "Down"),
+    "left": ("Left", "Left", "Left"),
+    "right": ("Right", "Right", "Right"),
+    "comma": ("comma", "comma", ","),
+    "period": ("period", "period", "."),
+    "slash": ("slash", "slash", "/"),
+    "backslash": ("backslash", "backslash", "\\"),
+    "minus": ("minus", "minus", "-"),
+    "equal": ("equal", "equal", "="),
+    "grave": ("grave", "grave", "`"),
+    "bracketleft": ("bracketleft", "bracketleft", "["),
+    "bracketright": ("bracketright", "bracketright", "]"),
+    "semicolon": ("semicolon", "semicolon", ";"),
+    "apostrophe": ("apostrophe", "apostrophe", "'"),
+    "print": ("Print", "Print", "Print"),
+    "pause": ("Pause", "Pause", "Pause"),
+    "scroll_lock": ("Scroll_Lock", "Scroll_Lock", "Scroll Lock"),
+}
+
+KEYSYM_MODS = {
+    0xFFE1: "shift", 0xFFE2: "shift",
+    0xFFE3: "ctrl", 0xFFE4: "ctrl",
+    0xFFE9: "alt", 0xFFEA: "alt",
+    0xFFEB: "logo", 0xFFEC: "logo",
+}
+
+KEYSYM_NAMES = {
+    0xFF08: "BackSpace", 0xFF09: "Tab", 0xFE20: "ISO_Left_Tab",
+    0xFF0D: "Return", 0xFF1B: "Escape", 0xFF50: "Home",
+    0xFF51: "Left", 0xFF52: "Up", 0xFF53: "Right", 0xFF54: "Down",
+    0xFF55: "Page_Up", 0xFF56: "Page_Down", 0xFF57: "End",
+    0xFF63: "Insert", 0xFFFF: "Delete", 0xFF8D: "KP_Enter", 0x0020: "space",
+    **{0xFFBE + i: f"F{i + 1}" for i in range(12)},
+}
+
+EVDEV_MODS = {
+    29: "ctrl", 97: "ctrl",
+    42: "shift", 54: "shift",
+    56: "alt", 100: "alt",
+    125: "logo", 126: "logo",
+}
+
+EVDEV_KEYS = {
+    1: "Escape", 2: "1", 3: "2", 4: "3", 5: "4", 6: "5", 7: "6", 8: "7", 9: "8", 10: "9", 11: "0",
+    12: "minus", 13: "equal", 14: "BackSpace", 15: "Tab",
+    16: "q", 17: "w", 18: "e", 19: "r", 20: "t", 21: "y", 22: "u", 23: "i", 24: "o", 25: "p",
+    26: "bracketleft", 27: "bracketright", 28: "Return",
+    30: "a", 31: "s", 32: "d", 33: "f", 34: "g", 35: "h", 36: "j", 37: "k", 38: "l",
+    39: "semicolon", 40: "apostrophe", 41: "grave", 43: "backslash",
+    44: "z", 45: "x", 46: "c", 47: "v", 48: "b", 49: "n", 50: "m",
+    51: "comma", 52: "period", 53: "slash", 57: "space",
+    59: "F1", 60: "F2", 61: "F3", 62: "F4", 63: "F5", 64: "F6", 65: "F7", 66: "F8", 67: "F9", 68: "F10",
+    87: "F11", 88: "F12", 96: "Return",
+    102: "Home", 103: "Up", 104: "Page_Up", 105: "Left", 106: "Right",
+    107: "End", 108: "Down", 109: "Page_Down", 110: "Insert", 111: "Delete",
+}
+
+RD_NOOP_METHODS = frozenset({
+    "NotifyPointerMotion", "NotifyPointerMotionAbsolute",
+    "NotifyPointerButton", "NotifyPointerAxis", "NotifyPointerAxisDiscrete",
+    "NotifyTouchDown", "NotifyTouchMotion", "NotifyTouchUp",
+})
+
+
+def log(msg: str) -> None:
+    sys.stderr.write(f"[lerp-portal] {msg}\n")
+    sys.stderr.flush()
+
+
+def runtime_dir() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
+
+
+def config_dir() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+
+
+def shell_socket_path() -> Path:
+    return runtime_dir() / "lerp-globalshortcuts.sock"
+
+
+def spawn_quiet(argv: list[str]) -> None:
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run_quiet(argv: list[str], timeout: float = 2.0) -> int:
+    try:
+        res = subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+        return res.returncode
+    except Exception as exc:
+        log(f"{argv[0]} failed: {exc}")
+        return 1
+
+
+def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def parse_trigger(raw: str) -> tuple[str, str, str]:
+    text = (raw or "").strip()
+    if not text:
+        return "", "", ""
+    if "<" in text and ">" in text:
+        mods_gtk = re.findall(r"<([^>]+)>", text)
+        rest = re.sub(r"<[^>]+>", "", text).strip()
+        tokens = mods_gtk + ([rest] if rest else [])
+    else:
+        tokens = [t.strip() for t in text.split("+") if t.strip()]
+    if not tokens:
+        return "", "", ""
+
+    mods_seen: dict[str, tuple[str, str, str]] = {}
+    key_tok = ""
+    for tok in tokens:
+        mod = MOD_MAP.get(tok.lower())
+        if mod:
+            mods_seen[mod[0]] = mod
+        else:
+            key_tok = tok
+    if not key_tok:
+        return "", "", ""
+
+    low = key_tok.lower()
+    if low in KEY_ALIASES:
+        xdg_k, hypr_k, disp_k = KEY_ALIASES[low]
+    elif re.fullmatch(r"f([1-9]|1[0-9]|2[0-4])", low):
+        xdg_k = hypr_k = disp_k = low.upper()
+    elif len(key_tok) == 1 and key_tok.isalnum():
+        xdg_k = hypr_k = key_tok.lower()
+        disp_k = key_tok.upper()
+    elif re.fullmatch(r"[A-Za-z0-9_]+", key_tok):
+        xdg_k = hypr_k = disp_k = key_tok
+    else:
+        return "", "", ""
+
+    ordered = [mods_seen[m] for m in MOD_ORDER if m in mods_seen]
+    return (
+        "+".join([m[0] for m in ordered] + [xdg_k]),
+        " + ".join([m[1] for m in ordered] + [hypr_k]),
+        "+".join([m[2] for m in ordered] + [disp_k]),
+    )
+
+
+def safe_global_key(app_id: str, shortcut_id: str) -> str:
+    raw = f"{app_id}:{shortcut_id}"
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", raw).strip("_")[:40] or "shortcut"
+    return f"{slug}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:8]}"
+
+
+def resolve_app_info(app_id: str) -> tuple[str, str]:
+    clean = (app_id or "").strip()
+    if not clean:
+        return "An application", ""
+
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    dirs = [
+        data_home / "applications",
+        Path.home() / ".local" / "share" / "flatpak" / "exports" / "share" / "applications",
+        Path("/var/lib/flatpak/exports/share/applications"),
+        Path("/usr/local/share/applications"),
+        Path("/usr/share/applications"),
+    ]
+    names = [f"{clean}.desktop", f"{clean.lower()}.desktop"]
+    if "." in clean:
+        tail = clean.rsplit(".", 1)[-1]
+        names.extend([f"{tail}.desktop", f"{tail.lower()}.desktop"])
+
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for fname in names:
+            p = d / fname
+            if not p.is_file():
+                continue
+            cp = configparser.ConfigParser(interpolation=None)
+            try:
+                cp.read(p, encoding="utf-8")
+                sec = cp["Desktop Entry"]
+                title = sec.get("Name", "").strip()
+                if title:
+                    return title, sec.get("Icon", "").strip()
+            except Exception:
+                continue
+
+    fallback = (clean.rsplit(".", 1)[-1] if "." in clean else clean).replace("-", " ").replace("_", " ").strip()
+    return (fallback[:1].upper() + fallback[1:]) if fallback else clean, ""
+
+
+def lua_quote(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "") + '"'
+
+
+def hypr_request(cmd: str) -> str:
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        hypr_dir = runtime_dir() / "hypr"
+        if hypr_dir.is_dir():
+            for child in sorted(hypr_dir.iterdir()):
+                if (child / ".socket.sock").exists():
+                    sig = child.name
+                    break
+    if not sig:
+        return ""
+    sock_path = runtime_dir() / "hypr" / sig / ".socket.sock"
+    if not sock_path.exists():
+        return ""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(2.0)
+            s.connect(str(sock_path))
+            s.sendall(cmd.encode("utf-8"))
+            chunks = []
+            while chunk := s.recv(4096):
+                chunks.append(chunk)
+            return b"".join(chunks).decode("utf-8", errors="replace").strip()
+    except OSError as exc:
+        log(f"hypr IPC error ({cmd}): {exc}")
+        return ""
+
+
+def wtype_inject(held_mods: set[str], xkb_key: str | None = None, text: str | None = None) -> None:
+    if not shutil.which("wtype"):
+        log("wtype not installed; skipping RemoteDesktop key event")
+        return
+    argv = ["wtype"]
+    mods = [m for m in ("ctrl", "alt", "shift", "logo") if m in held_mods]
+    for m in mods:
+        argv.extend(["-M", m])
+    if xkb_key:
+        argv.extend(["-k", xkb_key])
+    elif text is not None:
+        argv.extend(["--", text])
+    else:
+        return
+    for m in reversed(mods):
+        argv.extend(["-m", m])
+    run_quiet(argv, timeout=1.5)
+
+
+class ShortcutStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.apps: dict[str, dict[str, dict[str, str]]] = {}
+        self.load()
+
+    def load(self) -> None:
+        if not self.path.is_file():
+            self.apps = {}
+            return
+        try:
+            apps = json.loads(self.path.read_text(encoding="utf-8")).get("apps", {})
+            self.apps = apps if isinstance(apps, dict) else {}
+        except Exception as exc:
+            log(f"failed loading {self.path}: {exc}")
+            self.apps = {}
+
+    def save(self) -> None:
+        write_json_atomic(self.path, {"version": 1, "apps": self.apps})
+
+    def get_app(self, app_id: str) -> dict[str, dict[str, str]]:
+        return dict(self.apps.get(app_id, {}))
+
+    def set_app_shortcut(self, app_id: str, shortcut_id: str, description: str, trigger: str) -> None:
+        self.apps.setdefault(app_id, {})[shortcut_id] = {"description": description, "trigger": trigger}
+
+    def replace_app(self, app_id: str, shortcuts: dict[str, dict[str, str]]) -> None:
+        self.apps[app_id] = {
+            sid: {"description": str(info.get("description") or sid), "trigger": str(info.get("trigger") or "")}
+            for sid, info in shortcuts.items()
+        }
+
+
+class RemoteGrantStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.tokens: dict[str, dict[str, Any]] = {}
+        self.load()
+
+    def load(self) -> None:
+        if not self.path.is_file():
+            self.tokens = {}
+            return
+        try:
+            toks = json.loads(self.path.read_text(encoding="utf-8")).get("tokens", {})
+            self.tokens = toks if isinstance(toks, dict) else {}
+        except Exception:
+            self.tokens = {}
+
+    def save(self) -> None:
+        write_json_atomic(self.path, {"version": 1, "tokens": self.tokens})
+
+    def lookup(self, token: str, app_id: str) -> int:
+        rec = self.tokens.get(token) if token else None
+        return int(rec.get("devices", 0)) if rec and rec.get("app_id") == app_id else 0
+
+    def create(self, app_id: str, devices: int) -> str:
+        token = uuid.uuid4().hex
+        self.tokens[token] = {"app_id": app_id, "devices": int(devices)}
+        self.save()
+        return token
+
+
+class ScreenSaverService:
+    def __init__(self, conn: Gio.DBusConnection) -> None:
+        self.conn = conn
+        self.next_cookie = 1
+        self.inhibitors: dict[int, dict[str, Any]] = {}
+        try:
+            self.sys_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        except Exception as exc:
+            log(f"system bus unavailable for idle inhibitors: {exc}")
+            self.sys_bus = None
+
+        iface = Gio.DBusNodeInfo.new_for_xml(SS_XML).interfaces[0]
+        for path in ("/org/freedesktop/ScreenSaver", "/ScreenSaver"):
+            self.conn.register_object(path, iface, self._on_call, None, None)
+
+        self.conn.signal_subscribe(
+            "org.freedesktop.DBus",
+            "org.freedesktop.DBus",
+            "NameOwnerChanged",
+            "/org/freedesktop/DBus",
+            None,
+            Gio.DBusSignalFlags.NONE,
+            self._on_name_owner_changed,
+        )
+
+    def _on_name_owner_changed(self, _conn, _sender, _path, _iface, _sig, params) -> None:
+        name, _old, new = params.unpack()
+        if new:
+            return
+        for cookie, info in list(self.inhibitors.items()):
+            if info["sender"] == name:
+                self._release_cookie(cookie)
+
+    def _acquire_idle_fd(self, app: str, reason: str) -> int | None:
+        if self.sys_bus is None:
+            return None
+        try:
+            res, fds = self.sys_bus.call_with_unix_fd_list_sync(
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "Inhibit",
+                GLib.Variant("(ssss)", ("idle", app or "Application", reason or "Inhibited", "block")),
+                GLib.VariantType("(h)"),
+                Gio.DBusCallFlags.NONE,
+                3000,
+                None,
+                None,
+            )
+            return fds.steal_fds()[res.unpack()[0]] if fds is not None else None
+        except Exception as exc:
+            log(f"logind Inhibit failed: {exc}")
+            return None
+
+    def _release_cookie(self, cookie: int) -> None:
+        info = self.inhibitors.pop(cookie, None)
+        fd = info.get("fd") if info else None
+        if isinstance(fd, int) and fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def _trigger_lock(self) -> None:
+        script = config_dir() / "quickshell" / "LerpLock" / "lock-via-ipc.sh"
+        if script.is_file():
+            spawn_quiet(["sh", str(script)])
+        elif shutil.which("qs"):
+            spawn_quiet(["qs", "-c", "LerpLock"])
+
+    def _on_call(self, _conn, sender, _path, _iface, method, params, inv) -> None:
+        try:
+            if method == "Inhibit":
+                app, reason = params.unpack()
+                cookie = self.next_cookie
+                self.next_cookie += 1
+                self.inhibitors[cookie] = {"sender": sender, "fd": self._acquire_idle_fd(app, reason)}
+                inv.return_value(GLib.Variant("(u)", (cookie,)))
+            elif method == "UnInhibit":
+                self._release_cookie(int(params.unpack()[0]))
+                inv.return_value(None)
+            elif method == "GetActive":
+                inv.return_value(GLib.Variant("(b)", (run_quiet(["pgrep", "-f", "qs -c LerpLock"]) == 0,)))
+            elif method == "GetActiveTime":
+                inv.return_value(GLib.Variant("(u)", (0,)))
+            elif method == "SetActive":
+                if params.unpack()[0]:
+                    self._trigger_lock()
+                inv.return_value(None)
+            elif method == "Lock":
+                self._trigger_lock()
+                inv.return_value(None)
+            elif method == "SimulateUserActivity":
+                inv.return_value(None)
+            else:
+                inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+        except Exception as exc:
+            log(f"ScreenSaver.{method} error: {exc}")
+            inv.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(exc))
+
+
+class LerpPortalBackend:
+    def __init__(self, conn: Gio.DBusConnection) -> None:
+        self.conn = conn
+        self.store = ShortcutStore(config_dir() / "lerp" / "global-shortcuts.json")
+        self.rd_grants = RemoteGrantStore(config_dir() / "lerp" / "remote-desktop.json")
+
+        self.gs_sessions: dict[str, dict[str, Any]] = {}
+        self.rd_sessions: dict[str, dict[str, Any]] = {}
+        self.session_regs: dict[str, int] = {}
+        self.request_regs: dict[str, int] = {}
+        self.pending_prompts: dict[str, dict[str, Any]] = {}
+        self.bound_chords: dict[str, str] = {}
+
+        self.sock: socket.socket | None = None
+        self.sock_watch_id = 0
+        self.sock_buf = b""
+        self.queued_messages: list[dict[str, Any]] = []
+
+        self.session_info = Gio.DBusNodeInfo.new_for_xml(SESSION_XML).interfaces[0]
+        self.request_info = Gio.DBusNodeInfo.new_for_xml(REQUEST_XML).interfaces[0]
+
+        for xml, call_cb, prop_cb in (
+            (GS_XML, self._on_gs_call, self._on_gs_get_prop),
+            (RD_XML, self._on_rd_call, self._on_rd_get_prop),
+            (WP_XML, self._on_wp_call, self._on_wp_get_prop),
+            (BG_XML, self._on_bg_call, self._on_bg_get_prop),
+        ):
+            iface = Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0]
+            self.conn.register_object(OBJECT_PATH, iface, call_cb, prop_cb, None)
+
+        self._connect_shell()
+        GLib.timeout_add_seconds(1, self._ensure_shell_connected)
+
+    def _connect_shell(self) -> bool:
+        if self.sock is not None:
+            return True
+        path = shell_socket_path()
+        if not path.exists():
+            return False
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.setblocking(False)
+            s.connect(str(path))
+        except OSError:
+            s.close()
+            return False
+        self.sock = s
+        self.sock_buf = b""
+        self.sock_watch_id = GLib.io_add_watch(
+            s.fileno(),
+            GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR,
+            self._on_shell_io,
+        )
+        log(f"connected to shell socket {path}")
+        self._sync_to_shell()
+        queued = self.queued_messages[:]
+        self.queued_messages.clear()
+        for msg in queued:
+            self._send_shell(msg)
+        return True
+
+    def _ensure_shell_connected(self) -> bool:
+        if self.sock is None:
+            self._connect_shell()
+        return True
+
+    def _drop_shell(self) -> None:
+        if self.sock_watch_id:
+            GLib.source_remove(self.sock_watch_id)
+            self.sock_watch_id = 0
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+        self.sock_buf = b""
+
+    def _send_shell(self, payload: dict[str, Any], queue_if_offline: bool = False) -> bool:
+        if self.sock is None:
+            self._connect_shell()
+        if self.sock is None:
+            if queue_if_offline:
+                self.queued_messages.append(payload)
+            return False
+        try:
+            self.sock.sendall((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
+            return True
+        except OSError as exc:
+            log(f"shell socket write failed: {exc}")
+            self._drop_shell()
+            if queue_if_offline:
+                self.queued_messages.append(payload)
+            return False
+
+    def _on_shell_io(self, _fd: int, cond: GLib.IOCondition) -> bool:
+        if cond & (GLib.IOCondition.HUP | GLib.IOCondition.ERR) or self.sock is None:
+            self._drop_shell()
+            return False
+        try:
+            chunk = self.sock.recv(65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            self._drop_shell()
+            return False
+        if not chunk:
+            self._drop_shell()
+            return False
+        self.sock_buf += chunk
+        while b"\n" in self.sock_buf:
+            line, self.sock_buf = self.sock_buf.split(b"\n", 1)
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                self._handle_shell_message(json.loads(line.decode("utf-8")))
+            except Exception as exc:
+                log(f"bad JSON from shell: {exc}")
+        return True
+
+    def _handle_shell_message(self, msg: dict[str, Any]) -> None:
+        kind = msg.get("type")
+        if kind == "hello":
+            self._sync_to_shell()
+            for req_id, pend in list(self.pending_prompts.items()):
+                if not pend.get("sent"):
+                    self._dispatch_prompt(req_id, pend)
+        elif kind == "event":
+            self._emit_shortcut_event(
+                str(msg.get("appId", "")),
+                str(msg.get("shortcutId", "")),
+                bool(msg.get("pressed", True)),
+                int(msg.get("timestamp", int(time.monotonic() * 1000))),
+            )
+        elif kind == "prompt_result":
+            triggers = msg.get("triggers")
+            if isinstance(triggers, dict):
+                self._finish_gs_prompt(str(msg.get("requestId", "")), bool(msg.get("accepted", False)), triggers)
+        elif kind == "remote_result":
+            self._finish_rd_prompt(
+                str(msg.get("requestId", "")),
+                bool(msg.get("accepted", False)),
+                bool(msg.get("remember", True)),
+            )
+
+    def _register_session_obj(self, session_handle: str, kind: str) -> None:
+        if session_handle in self.session_regs:
+            return
+
+        def on_call(_c, _s, _p, _i, method, _params, inv):
+            if method == "Close":
+                inv.return_value(None)
+                self._close_session(session_handle, kind)
+
+        def on_prop(_c, _s, _p, _i, prop):
+            return GLib.Variant("u", 1) if prop == "version" else None
+
+        self.session_regs[session_handle] = self.conn.register_object(
+            session_handle, self.session_info, on_call, on_prop, None
+        )
+
+    def _register_request_obj(self, request_path: str, req_id: str) -> None:
+        if request_path in self.request_regs:
+            return
+
+        def on_call(_c, _s, _p, _i, method, _params, inv):
+            if method == "Close":
+                inv.return_value(None)
+                self._cancel_prompt(req_id, notify_shell=True)
+
+        self.request_regs[request_path] = self.conn.register_object(
+            request_path, self.request_info, on_call, None, None
+        )
+
+    def _unregister_request_obj(self, request_path: str | None) -> None:
+        if request_path and request_path in self.request_regs:
+            self.conn.unregister_object(self.request_regs.pop(request_path))
+
+    def _close_session(self, session_handle: str, kind: str) -> None:
+        if session_handle in self.session_regs:
+            self.conn.unregister_object(self.session_regs.pop(session_handle))
+        for req_id, pend in list(self.pending_prompts.items()):
+            if pend.get("session_handle") == session_handle:
+                self._cancel_prompt(req_id, notify_shell=True)
+        if kind == "gs" and session_handle in self.gs_sessions:
+            del self.gs_sessions[session_handle]
+            self._sync_to_shell()
+        elif kind == "rd" and session_handle in self.rd_sessions:
+            del self.rd_sessions[session_handle]
+
+    def _dispatch_prompt(self, req_id: str, pend: dict[str, Any]) -> None:
+        if pend.get("kind") == "rd":
+            self._send_rd_prompt_to_shell(req_id, pend)
+        else:
+            self._send_gs_prompt_to_shell(req_id, pend)
+
+    def _timeout_unsent_prompt(self, req_id: str) -> bool:
+        pend = self.pending_prompts.get(req_id)
+        if pend and not pend.get("sent"):
+            log(f"shell UI unavailable for prompt {req_id}; cancelling")
+            self._cancel_prompt(req_id, notify_shell=False)
+        return False
+
+    def _cancel_prompt(self, req_id: str, notify_shell: bool) -> None:
+        pend = self.pending_prompts.pop(req_id, None)
+        if not pend:
+            return
+        self._unregister_request_obj(pend.get("request_path"))
+        if notify_shell:
+            self._send_shell({"type": "close_prompt", "requestId": req_id})
+        if pend.get("invocation") is not None:
+            pend["invocation"].return_value(GLib.Variant("(ua{sv})", (1, {})))
+
+    def _active_bindings_list(self) -> list[dict[str, str]]:
+        seen: dict[str, dict[str, str]] = {}
+        for sess in self.gs_sessions.values():
+            app_id = sess["app_id"]
+            for sid, info in sess["shortcuts"].items():
+                xdg, hypr, disp = parse_trigger(info.get("trigger", ""))
+                if not hypr:
+                    continue
+                gkey = safe_global_key(app_id, sid)
+                seen[gkey] = {
+                    "key": gkey,
+                    "appId": app_id,
+                    "shortcutId": sid,
+                    "description": info.get("description") or sid,
+                    "trigger": xdg,
+                    "hyprChord": hypr,
+                    "display": disp,
+                }
+        return list(seen.values())
+
+    def _sync_hyprland(self, bindings: list[dict[str, str]]) -> None:
+        desired = {b["key"]: b["hyprChord"] for b in bindings}
+        for gkey, old_chord in list(self.bound_chords.items()):
+            if desired.get(gkey) != old_chord:
+                if old_chord not in desired.values():
+                    hypr_request(f"eval hl.unbind({lua_quote(old_chord)})")
+                del self.bound_chords[gkey]
+        for gkey, new_chord in desired.items():
+            if self.bound_chords.get(gkey) != new_chord:
+                target = f"{GLOBAL_APPID}:{gkey}"
+                res = hypr_request(f"eval hl.bind({lua_quote(new_chord)}, hl.dsp.global({lua_quote(target)}))")
+                if res != "ok":
+                    log(f"hl.bind({new_chord} -> {target}) returned: {res}")
+                self.bound_chords[gkey] = new_chord
+
+    def _sync_to_shell(self) -> None:
+        bindings = self._active_bindings_list()
+        self._sync_hyprland(bindings)
+        self._send_shell({"type": "sync", "bindings": bindings})
+
+    def _on_gs_get_prop(self, _c, _s, _p, _i, prop: str) -> GLib.Variant | None:
+        return GLib.Variant("u", 2) if prop == "version" else None
+
+    def _on_gs_call(self, _c, _s, _p, _i, method, params, inv) -> None:
+        try:
+            if method == "CreateSession":
+                self._gs_create_session(*params.unpack(), inv)
+            elif method == "ListShortcuts":
+                self._gs_list_shortcuts(*params.unpack(), inv)
+            elif method == "BindShortcuts":
+                self._gs_bind_shortcuts(*params.unpack(), inv)
+            elif method == "ConfigureShortcuts":
+                self._gs_configure_shortcuts(*params.unpack(), inv)
+            else:
+                inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+        except Exception as exc:
+            log(f"GlobalShortcuts.{method} error: {exc}")
+            inv.return_dbus_error("org.freedesktop.portal.Error.Failed", str(exc))
+
+    def _format_dbus_shortcuts(self, shortcuts_map: dict[str, dict[str, str]]) -> list[tuple[str, dict[str, GLib.Variant]]]:
+        return [
+            (
+                sid,
+                {
+                    "description": GLib.Variant("s", info.get("description") or sid),
+                    "trigger_description": GLib.Variant("s", parse_trigger(info.get("trigger", ""))[2]),
+                },
+            )
+            for sid, info in shortcuts_map.items()
+        ]
+
+    def _gs_create_session(self, _handle, session_handle, app_id, _options, inv) -> None:
+        app_key = app_id or "default"
+        shortcuts = {
+            sid: {"description": str(entry.get("description") or sid), "trigger": str(entry.get("trigger") or "")}
+            for sid, entry in self.store.get_app(app_key).items()
+        }
+        self.gs_sessions[session_handle] = {"app_id": app_key, "shortcuts": shortcuts}
+        self._register_session_obj(session_handle, "gs")
+        self._sync_to_shell()
+        inv.return_value(GLib.Variant("(ua{sv})", (0, {})))
+
+    def _gs_list_shortcuts(self, _handle, session_handle, inv) -> None:
+        sess = self.gs_sessions.get(session_handle)
+        if not sess:
+            inv.return_value(GLib.Variant("(ua{sv})", (2, {})))
+            return
+        sc_list = self._format_dbus_shortcuts(sess["shortcuts"])
+        inv.return_value(GLib.Variant("(ua{sv})", (0, {"shortcuts": GLib.Variant("a(sa{sv})", sc_list)})))
+
+    def _gs_bind_shortcuts(self, handle, session_handle, shortcuts, _parent, _options, inv) -> None:
+        sess = self.gs_sessions.get(session_handle)
+        if not sess:
+            inv.return_value(GLib.Variant("(ua{sv})", (2, {})))
+            return
+
+        app_id = sess["app_id"]
+        saved = self.store.get_app(app_id)
+        requested: list[dict[str, str]] = []
+        has_new = False
+
+        for sid, props in shortcuts:
+            desc = str(props.get("description") or sid)
+            pref_xdg = parse_trigger(str(props.get("preferred_trigger") or ""))[0]
+            if sid in saved:
+                cur_xdg = parse_trigger(saved[sid].get("trigger", ""))[0]
+            else:
+                has_new = True
+                cur_xdg = pref_xdg
+            requested.append({"id": sid, "description": desc, "trigger": cur_xdg, "preferred": pref_xdg})
+
+        if not has_new and requested:
+            new_map = {item["id"]: {"description": item["description"], "trigger": item["trigger"]} for item in requested}
+            self.store.replace_app(app_id, new_map)
+            self.store.save()
+            sess["shortcuts"] = new_map
+            self._sync_to_shell()
+            sc_list = self._format_dbus_shortcuts(sess["shortcuts"])
+            inv.return_value(GLib.Variant("(ua{sv})", (0, {"shortcuts": GLib.Variant("a(sa{sv})", sc_list)})))
+            return
+
+        req_id = uuid.uuid4().hex
+        self._register_request_obj(handle, req_id)
+        pend = {
+            "kind": "gs",
+            "invocation": inv,
+            "request_path": handle,
+            "session_handle": session_handle,
+            "app_id": app_id,
+            "shortcuts": requested,
+            "configure_only": False,
+            "sent": False,
+        }
+        self.pending_prompts[req_id] = pend
+        self._send_gs_prompt_to_shell(req_id, pend)
+
+    def _gs_configure_shortcuts(self, session_handle, _parent, _options, inv) -> None:
+        inv.return_value(None)
+        sess = self.gs_sessions.get(session_handle)
+        if not sess or not sess["shortcuts"]:
+            return
+        requested = [
+            {"id": sid, "description": info.get("description") or sid, "trigger": info.get("trigger") or "", "preferred": ""}
+            for sid, info in sess["shortcuts"].items()
+        ]
+        req_id = uuid.uuid4().hex
+        pend = {
+            "kind": "gs",
+            "invocation": None,
+            "request_path": None,
+            "session_handle": session_handle,
+            "app_id": sess["app_id"],
+            "shortcuts": requested,
+            "configure_only": True,
+            "sent": False,
+        }
+        self.pending_prompts[req_id] = pend
+        self._send_gs_prompt_to_shell(req_id, pend)
+
+    def _send_gs_prompt_to_shell(self, req_id: str, pend: dict[str, Any]) -> None:
+        app_name, icon = resolve_app_info(pend["app_id"])
+        items = []
+        for item in pend["shortcuts"]:
+            xdg, _, disp = parse_trigger(item["trigger"])
+            items.append({
+                "id": item["id"],
+                "description": item["description"],
+                "trigger": xdg,
+                "display": disp,
+                "preferred": item["preferred"],
+            })
+        sent = self._send_shell(
+            {"type": "prompt", "requestId": req_id, "appId": pend["app_id"], "appName": app_name, "icon": icon, "shortcuts": items},
+            queue_if_offline=True,
+        )
+        pend["sent"] = sent
+        if not sent:
+            GLib.timeout_add_seconds(5, self._timeout_unsent_prompt, req_id)
+
+    def _finish_gs_prompt(self, req_id: str, accepted: bool, triggers: dict[str, Any]) -> None:
+        pend = self.pending_prompts.pop(req_id, None)
+        if not pend:
+            return
+        self._unregister_request_obj(pend.get("request_path"))
+        sess = self.gs_sessions.get(pend["session_handle"])
+        if not accepted or not sess:
+            if pend.get("invocation") is not None:
+                pend["invocation"].return_value(GLib.Variant("(ua{sv})", (1, {})))
+            return
+
+        app_id = pend["app_id"]
+        new_map = dict(sess["shortcuts"]) if pend["configure_only"] else {}
+        for item in pend["shortcuts"]:
+            sid = item["id"]
+            xdg = parse_trigger(str(triggers.get(sid, item["trigger"]) or ""))[0]
+            new_map[sid] = {"description": item["description"], "trigger": xdg}
+        if pend["configure_only"]:
+            for sid, info in new_map.items():
+                self.store.set_app_shortcut(app_id, sid, info["description"], info["trigger"])
+        else:
+            self.store.replace_app(app_id, new_map)
+        self.store.save()
+        sess["shortcuts"] = new_map
+        self._sync_to_shell()
+
+        sc_list = self._format_dbus_shortcuts(sess["shortcuts"])
+        if pend.get("invocation") is not None:
+            pend["invocation"].return_value(GLib.Variant("(ua{sv})", (0, {"shortcuts": GLib.Variant("a(sa{sv})", sc_list)})))
+        self.conn.emit_signal(
+            None, OBJECT_PATH, GS_IFACE, "ShortcutsChanged",
+            GLib.Variant("(oa(sa{sv}))", (pend["session_handle"], sc_list)),
+        )
+
+    def _emit_shortcut_event(self, app_id: str, shortcut_id: str, pressed: bool, ts: int) -> None:
+        sig = "Activated" if pressed else "Deactivated"
+        for session_handle, sess in list(self.gs_sessions.items()):
+            if sess["app_id"] == app_id and shortcut_id in sess["shortcuts"]:
+                self.conn.emit_signal(
+                    None, OBJECT_PATH, GS_IFACE, sig,
+                    GLib.Variant("(osta{sv})", (session_handle, shortcut_id, ts, {})),
+                )
+
+    def _on_rd_get_prop(self, _c, _s, _p, _i, prop: str) -> GLib.Variant | None:
+        if prop == "AvailableDeviceTypes":
+            return GLib.Variant("u", 1)  # Keyboard only
+        return GLib.Variant("u", 2) if prop == "version" else None
+
+    def _on_rd_call(self, _c, _s, _p, _i, method, params, inv) -> None:
+        try:
+            if method == "CreateSession":
+                _handle, session_handle, app_id, _options = params.unpack()
+                self.rd_sessions[session_handle] = {
+                    "app_id": app_id or "default",
+                    "requested_types": 1,
+                    "persist_mode": 0,
+                    "restore_token": "",
+                    "started": False,
+                    "held_mods": set(),
+                }
+                self._register_session_obj(session_handle, "rd")
+                inv.return_value(GLib.Variant("(ua{sv})", (0, {})))
+            elif method == "SelectDevices":
+                _handle, session_handle, _app_id, options = params.unpack()
+                sess = self.rd_sessions.get(session_handle)
+                if not sess:
+                    inv.return_value(GLib.Variant("(ua{sv})", (2, {})))
+                    return
+                sess["requested_types"] = (int(options.get("types", 1)) & 1) or 1
+                sess["persist_mode"] = int(options.get("persist_mode", 0))
+                sess["restore_token"] = str(options.get("restore_token", ""))
+                inv.return_value(GLib.Variant("(ua{sv})", (0, {})))
+            elif method == "Start":
+                handle, session_handle, app_id, _parent, _options = params.unpack()
+                sess = self.rd_sessions.get(session_handle)
+                if not sess:
+                    inv.return_value(GLib.Variant("(ua{sv})", (2, {})))
+                    return
+                effective_app = app_id or sess["app_id"]
+                sess["app_id"] = effective_app
+                restored = self.rd_grants.lookup(sess["restore_token"], effective_app)
+                if restored:
+                    granted = (restored & 1) or 1
+                    sess["started"] = True
+                    inv.return_value(GLib.Variant("(ua{sv})", (0, {
+                        "devices": GLib.Variant("u", granted),
+                        "restore_token": GLib.Variant("s", sess["restore_token"]),
+                    })))
+                    return
+
+                req_id = uuid.uuid4().hex
+                self._register_request_obj(handle, req_id)
+                pend = {
+                    "kind": "rd",
+                    "invocation": inv,
+                    "request_path": handle,
+                    "session_handle": session_handle,
+                    "app_id": effective_app,
+                    "devices": sess["requested_types"],
+                    "persist_mode": sess["persist_mode"],
+                    "sent": False,
+                }
+                self.pending_prompts[req_id] = pend
+                self._send_rd_prompt_to_shell(req_id, pend)
+            elif method == "NotifyKeyboardKeysym":
+                session_handle, _options, keysym, state = params.unpack()
+                inv.return_value(None)
+                self._rd_keyboard_keysym(session_handle, int(keysym), int(state))
+            elif method == "NotifyKeyboardKeycode":
+                session_handle, _options, keycode, state = params.unpack()
+                inv.return_value(None)
+                self._rd_keyboard_keycode(session_handle, int(keycode), int(state))
+            elif method in RD_NOOP_METHODS:
+                inv.return_value(None)
+            else:
+                inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+        except Exception as exc:
+            log(f"RemoteDesktop.{method} error: {exc}")
+            inv.return_dbus_error("org.freedesktop.portal.Error.Failed", str(exc))
+
+    def _send_rd_prompt_to_shell(self, req_id: str, pend: dict[str, Any]) -> None:
+        app_name, icon = resolve_app_info(pend["app_id"])
+        sent = self._send_shell(
+            {
+                "type": "remote_prompt",
+                "requestId": req_id,
+                "appId": pend["app_id"],
+                "appName": app_name,
+                "icon": icon,
+                "canRemember": pend["persist_mode"] > 0,
+            },
+            queue_if_offline=True,
+        )
+        pend["sent"] = sent
+        if not sent:
+            GLib.timeout_add_seconds(5, self._timeout_unsent_prompt, req_id)
+
+    def _finish_rd_prompt(self, req_id: str, accepted: bool, remember: bool) -> None:
+        pend = self.pending_prompts.pop(req_id, None)
+        if not pend:
+            return
+        self._unregister_request_obj(pend.get("request_path"))
+        sess = self.rd_sessions.get(pend["session_handle"])
+        if not accepted or not sess:
+            pend["invocation"].return_value(GLib.Variant("(ua{sv})", (1, {})))
+            return
+        granted = (int(pend["devices"]) & 1) or 1
+        sess["started"] = True
+        res: dict[str, GLib.Variant] = {"devices": GLib.Variant("u", granted)}
+        if remember and pend["persist_mode"] > 0:
+            res["restore_token"] = GLib.Variant("s", self.rd_grants.create(pend["app_id"], granted))
+        pend["invocation"].return_value(GLib.Variant("(ua{sv})", (0, res)))
+
+    def _rd_keyboard_keysym(self, session_handle: str, keysym: int, state: int) -> None:
+        sess = self.rd_sessions.get(session_handle)
+        if not sess or not sess["started"]:
+            return
+        held = sess["held_mods"]
+        mod = KEYSYM_MODS.get(keysym)
+        if mod:
+            held.add(mod) if state else held.discard(mod)
+            return
+        if not state:
+            return
+        if keysym in KEYSYM_NAMES:
+            wtype_inject(held, xkb_key=KEYSYM_NAMES[keysym])
+        elif 0x20 < keysym <= 0x7E:
+            ch = chr(keysym)
+            if held:
+                wtype_inject(held, xkb_key=ch.lower() if ch.isalpha() else ch)
+            else:
+                wtype_inject(set(), text=ch)
+        elif keysym & 0x01000000:
+            cp = keysym & 0x00FFFFFF
+            if 0 < cp <= 0x10FFFF:
+                wtype_inject(set(), text=chr(cp))
+
+    def _rd_keyboard_keycode(self, session_handle: str, keycode: int, state: int) -> None:
+        sess = self.rd_sessions.get(session_handle)
+        if not sess or not sess["started"]:
+            return
+        held = sess["held_mods"]
+        mod = EVDEV_MODS.get(keycode)
+        if mod:
+            held.add(mod) if state else held.discard(mod)
+            return
+        if state and keycode in EVDEV_KEYS:
+            wtype_inject(held, xkb_key=EVDEV_KEYS[keycode])
+
+    def _on_wp_get_prop(self, _c, _s, _p, _i, prop: str) -> GLib.Variant | None:
+        return GLib.Variant("u", 1) if prop == "version" else None
+
+    def _on_wp_call(self, _c, _s, _p, _i, method, params, inv) -> None:
+        if method != "SetWallpaperURI":
+            inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+            return
+        try:
+            _handle, _app_id, _parent, uri, _options = params.unpack()
+            parsed = urllib.parse.urlparse(uri)
+            img_path = urllib.parse.unquote(parsed.path) if parsed.scheme == "file" else ""
+            if not img_path or not os.path.isfile(img_path):
+                inv.return_value(GLib.Variant("(u)", (2,)))
+                return
+            ok = shutil.which("awww") is not None and run_quiet(
+                ["awww", "img", "--transition-type", "fade", "--transition-duration", "0.5", img_path],
+                timeout=5.0,
+            ) == 0
+            if shutil.which("qs"):
+                spawn_quiet(["qs", "-c", "Lerp", "ipc", "call", "wallpapers", "set", img_path])
+            inv.return_value(GLib.Variant("(u)", (0 if ok else 2,)))
+        except Exception as exc:
+            log(f"Wallpaper.SetWallpaperURI error: {exc}")
+            inv.return_value(GLib.Variant("(u)", (2,)))
+
+    def _on_bg_get_prop(self, _c, _s, _p, _i, prop: str) -> GLib.Variant | None:
+        return GLib.Variant("u", 1) if prop == "version" else None
+
+    def _on_bg_call(self, _c, _s, _p, _i, method, params, inv) -> None:
+        try:
+            if method == "GetAppState":
+                inv.return_value(GLib.Variant("(a{sv})", ({},)))
+            elif method == "NotifyBackground":
+                inv.return_value(GLib.Variant("(ua{sv})", (0, {"result": GLib.Variant("u", 1)})))
+            elif method == "EnableAutostart":
+                app_id, enable, commandline, _flags = params.unpack()
+                clean_id = re.sub(r"[^A-Za-z0-9._-]+", "_", str(app_id or "")).strip("_")
+                if not clean_id:
+                    inv.return_value(GLib.Variant("(b)", (False,)))
+                    return
+                autostart_dir = config_dir() / "autostart"
+                desktop_file = autostart_dir / f"{clean_id}.desktop"
+                if enable:
+                    autostart_dir.mkdir(parents=True, exist_ok=True)
+                    cmd_str = " ".join(shlex.quote(a) for a in commandline) if commandline else clean_id
+                    app_name, icon = resolve_app_info(clean_id)
+                    lines = ["[Desktop Entry]", "Type=Application", f"Name={app_name}", f"Exec={cmd_str}", "X-GNOME-Autostart-enabled=true"]
+                    if icon:
+                        lines.append(f"Icon={icon}")
+                    desktop_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    inv.return_value(GLib.Variant("(b)", (True,)))
+                else:
+                    try:
+                        desktop_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    inv.return_value(GLib.Variant("(b)", (False,)))
+            else:
+                inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+        except Exception as exc:
+            log(f"Background.{method} error: {exc}")
+            inv.return_dbus_error("org.freedesktop.portal.Error.Failed", str(exc))
+
+
+def main() -> int:
+    loop = GLib.MainLoop()
+    holder: dict[str, Any] = {}
+
+    def on_portal_bus(conn: Gio.DBusConnection, _name: str) -> None:
+        holder["portal"] = LerpPortalBackend(conn)
+
+    def on_ss_bus(conn: Gio.DBusConnection, _name: str) -> None:
+        holder["screensaver"] = ScreenSaverService(conn)
+
+    def on_acquired(_conn: Gio.DBusConnection, name: str) -> None:
+        log(f"acquired D-Bus name {name}")
+
+    def on_portal_lost(_conn: Gio.DBusConnection, name: str) -> None:
+        log(f"lost D-Bus name {name}; exiting")
+        loop.quit()
+
+    def on_ss_lost(_conn: Gio.DBusConnection, name: str) -> None:
+        log(f"{name} already owned by another daemon")
+
+    Gio.bus_own_name(
+        Gio.BusType.SESSION,
+        BUS_NAME,
+        Gio.BusNameOwnerFlags.REPLACE | Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT,
+        on_portal_bus,
+        on_acquired,
+        on_portal_lost,
+    )
+    Gio.bus_own_name(
+        Gio.BusType.SESSION,
+        SCREENSAVER_BUS,
+        Gio.BusNameOwnerFlags.NONE,
+        on_ss_bus,
+        on_acquired,
+        on_ss_lost,
+    )
+    try:
+        loop.run()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
