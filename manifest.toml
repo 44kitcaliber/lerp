@@ -1,0 +1,616 @@
+# Lerp manifest
+#
+# Canonical component list for the rice. `install.sh` and `bin/lerp-rice`
+# read this file; paths use symbolic roots so the same manifest works with any
+# XDG layout:
+#
+#   @home@    $HOME
+#   @config@  ${XDG_CONFIG_HOME:-$HOME/.config}
+#   @data@    ${XDG_DATA_HOME:-$HOME/.local/share}
+#   @state@   ${XDG_STATE_HOME:-$HOME/.local/state}
+#   @bin@     ${XDG_BIN_HOME:-$HOME/.local/bin}
+#   @cache@   ${XDG_CACHE_HOME:-$HOME/.cache}
+#   @core@    ${LERP_CORE_DIR:-../core}
+#   @shell@   ${LERP_MAC_DIR:-../mac}
+#   @plugin@  ${HYPRDECOR_DIR:-../hyprdecor}
+#
+# This is a dotfiles manifest, not a package manager. It installs files, backs
+# up what it replaces, and builds one local plugin. Distribution packages still
+# come from the user's package manager.
+
+manifest_version = 1
+
+[rice]
+name = "lerp-rice"
+version = "1.0.0"
+description = "A lighter GTK/GNOME-adjacent Hyprland desktop with a currently macOS-inspired shell: Lerp, LerpLock, window plugin, helpers and Lua config."
+license = "GPL-3.0-or-later AND OFL-1.1"
+repository_layout = "component-based XDG layout"
+
+[assumptions]
+platform = "Linux, Wayland"
+compositor = "Hyprland >= 0.55 with a Lua config (hyprland.lua); the compositor-side window plugin requires Hyprland >= 0.57; full native floating and Liquid Glass require the pinned hyprlerp fork (compositor/hyprlerp.lock)"
+shell = "Quickshell >= 0.3.0 (0.3.2 recommended)"
+distro = "Arch-oriented; other distributions need equivalent package names"
+package_manager = false
+notes = "No root operations, no package installation, no service enablement. Review the package list and install dependencies yourself."
+
+[packages]
+required = [
+  "hyprland",
+  "quickshell",
+  "qt6-base",
+  "qt6-declarative",
+  "qt6-wayland",
+  "qt6-svg",
+  "qt6-shadertools",
+  "jq",
+  "glib2",
+  "fontconfig",
+  "xdg-user-dirs",
+]
+build = [
+  "base-devel",
+  "pkg-config",
+  "lua54",
+  "pixman",
+  "libdrm",
+  "libinput",
+  "systemd-libs",
+  "wayland",
+  "libxkbcommon",
+]
+optional = [
+  "grim",
+  "slurp",
+  "wl-clipboard",
+  "cliphist",
+  "libnotify",
+  "brightnessctl",
+  "ddcutil",
+  "networkmanager",
+  "bluez",
+  "bluez-utils",
+  "pipewire",
+  "wireplumber",
+  "upower",
+  "power-profiles-daemon",
+  "inter-font",
+  "ttf-jetbrains-mono-nerd",
+  "inotify-tools",
+  "gpu-screen-recorder",
+  "wf-recorder",
+  "hyprpicker",
+  "hyprsunset",
+  "awww",
+  "mpvpaper",
+  "ffmpeg",
+  "zenity",
+  "kdialog",
+  "fastfetch",
+  "playerctl",
+  "gtk4",
+  "adw-gtk-theme",
+  "hypridle",
+  "xdg-desktop-portal-hyprland",
+  "xdg-desktop-portal-gtk",
+  "flatpak",
+  "imagemagick",
+  "openbsd-netcat",
+  "wtype",
+  "kitty",
+  "nautilus",
+  "zen-browser",
+  "gnome-keyring",
+  "cups",
+  "cups-pk-helper",
+  "system-config-printer",
+  "fcitx5",
+  "fcitx5-gtk",
+  "fcitx5-qt",
+  "fcitx5-configtool",
+  "lm_sensors",
+  "orca",
+]
+
+# Core
+
+[[components]]
+id = "lerp-core-qml"
+name = "LerpCore shared QML module"
+type = "tree"
+group = "core"
+repo = "core"
+source = "qml/LerpCore"
+destination = "@data@/lerp/qml/LerpCore"
+backup = true
+description = "Shared LerpCore QML services, settings schema, and built-in plugins installed onto QML_IMPORT_PATH."
+
+# Shell
+
+[[components]]
+id = "shell"
+name = "Mac (Quickshell config)"
+type = "tree"
+group = "shell"
+repo = "mac"
+source = "config/quickshell/Mac"
+destination = "@config@/quickshell/Mac"
+backup = true
+description = "Mac shell: menu bar, Dock, desktop, widgets, shaders and UI kit. Linked to @config@/quickshell/Lerp by install.sh and lerp-shell-select."
+
+[[components]]
+id = "lerp-settings-app"
+name = "Standalone Settings application"
+type = "tree"
+group = "shell"
+repo = "mac"
+source = "config/quickshell/LerpSettings"
+destination = "@config@/quickshell/LerpSettings"
+backup = true
+description = "Separate Quickshell Settings process with its own AppId, desktop entry and lifecycle. Reuses the settings pages."
+
+[[components]]
+id = "lock"
+name = "LerpLock (Quickshell config)"
+type = "tree"
+group = "shell"
+repo = "mac"
+source = "config/quickshell/LerpLock"
+destination = "@config@/quickshell/LerpLock"
+backup = true
+description = "Separate Quickshell process for the session lock; prebuilt shaders included."
+
+# Hyprland
+
+[[components]]
+id = "hypr-entry"
+name = "Hyprland entry files"
+type = "files"
+group = "hypr"
+backup = true
+description = "hyprland.lua (entry point, plugin load, preserved user block), lerp.lua (autostart, shell keys, hardware keys), lerp-paths.lua (XDG roots) and the user-owned conf.d/99-local.lua."
+[[components.entries]]
+source = "config/hypr/hyprland.lua"
+destination = "@config@/hypr/hyprland.lua"
+mode = "644"
+merge = "user-block"
+[[components.entries]]
+source = "config/hypr/lerp.lua"
+destination = "@config@/hypr/lerp.lua"
+mode = "644"
+[[components.entries]]
+source = "config/hypr/lerp-paths.lua"
+destination = "@config@/hypr/lerp-paths.lua"
+mode = "644"
+[[components.entries]]
+source = "config/hypr/user/99-local.lua"
+destination = "@config@/hypr/conf.d/99-local.lua"
+mode = "644"
+only_if_missing = true
+
+[[components]]
+id = "hypr-conf-d"
+name = "Hyprland conf.d modules"
+type = "tree"
+group = "hypr"
+source = "config/hypr/conf.d"
+destination = "@config@/hypr/conf.d"
+backup = true
+description = "Monitors, environment, look and feel, input, binds, window rules, accessibility and the nvim-help rule."
+
+[[components]]
+id = "hypr-idle"
+name = "Hypridle pre-sleep hook"
+type = "files"
+group = "hypr"
+backup = false
+optional = true
+description = "Only created when missing. LerpLock's enable-sleep-lock.sh maintains the live file and preserves an existing hook."
+[[components.entries]]
+source = "config/hypr/hypridle.conf"
+destination = "@config@/hypr/hypridle.conf"
+mode = "600"
+only_if_missing = true
+
+[[components]]
+id = "hypr-lerp"
+name = "Lerp Hyprland helper tree"
+type = "tree"
+group = "hypr"
+source = "config/hypr-lerp"
+destination = "@config@/hypr-lerp"
+backup = true
+description = "Wallpaper, Game Mode and sound helpers called by the shell at ~/.config/hypr-lerp/scripts."
+
+# Settings and environment
+
+[[components]]
+id = "settings"
+name = "Lerp settings example"
+type = "files"
+group = "settings"
+backup = false
+optional = true
+description = "Sanitized config.json. Never overwrites an existing file."
+[[components.entries]]
+source = "config/lerp/config.example.json"
+destination = "@config@/lerp/config.json"
+mode = "644"
+only_if_missing = true
+
+[[components]]
+id = "env"
+name = "Lerp environment example"
+type = "files"
+group = "settings"
+backup = false
+optional = true
+description = "Environment read by lerp-start. Never overwrites an existing file."
+[[components.entries]]
+source = "config/lerp/env.example"
+destination = "@config@/lerp/env"
+mode = "644"
+only_if_missing = true
+
+[[components]]
+id = "notices"
+name = "Third-party notices and license texts"
+type = "files"
+group = "settings"
+description = "License and attribution material from lerp installed alongside the desktop."
+[[components.entries]]
+source = "LICENSE"
+destination = "@data@/lerp/licenses/LICENSE"
+mode = "644"
+[[components.entries]]
+source = "THIRD_PARTY_NOTICES.md"
+destination = "@data@/lerp/licenses/THIRD_PARTY_NOTICES.md"
+mode = "644"
+[[components.entries]]
+source = "LICENSES/BSD-3-Hyprland.txt"
+destination = "@data@/lerp/licenses/BSD-3-Hyprland.txt"
+mode = "644"
+[[components.entries]]
+source = "LICENSES/README.md"
+destination = "@data@/lerp/licenses/README.md"
+mode = "644"
+
+[[components]]
+id = "notices-core"
+name = "Core third-party license texts"
+type = "files"
+group = "core"
+repo = "core"
+description = "Upstream license texts carried by core."
+[[components.entries]]
+source = "LICENSES/MIT-gemoji.txt"
+destination = "@data@/lerp/licenses/MIT-gemoji.txt"
+mode = "644"
+[[components.entries]]
+source = "LICENSES/MIT-MacShell.txt"
+destination = "@data@/lerp/licenses/MIT-MacShell.txt"
+mode = "644"
+
+[[components]]
+id = "notices-mac"
+name = "Mac shell third-party license texts"
+type = "files"
+group = "shell"
+repo = "mac"
+description = "Upstream license texts carried by mac."
+[[components.entries]]
+source = "LICENSES/OFL-1.1.txt"
+destination = "@data@/lerp/licenses/OFL-1.1.txt"
+mode = "644"
+[[components.entries]]
+source = "LICENSES/MIT-Hugeicons.txt"
+destination = "@data@/lerp/licenses/MIT-Hugeicons.txt"
+mode = "644"
+
+[[components]]
+id = "wallpapers"
+name = "Default wallpapers (Golden Gate light & dark)"
+type = "files"
+group = "shell"
+repo = "mac"
+backup = false
+description = "Ships the default Golden Gate light/dark wallpaper pair into ~/Pictures/Wallpapers when absent."
+[[components.entries]]
+source = "config/quickshell/Mac/assets/wallpapers/Golden Gate-dark.png"
+destination = "@home@/Pictures/Wallpapers/Golden Gate-dark.png"
+mode = "644"
+only_if_missing = true
+[[components.entries]]
+source = "config/quickshell/Mac/assets/wallpapers/Golden Gate-light.png"
+destination = "@home@/Pictures/Wallpapers/Golden Gate-light.png"
+mode = "644"
+only_if_missing = true
+
+[[components]]
+id = "themes"
+name = "Theme definitions and templates"
+type = "tree"
+group = "settings"
+source = "config/themes"
+destination = "@data@/lerp/themes"
+backup = true
+description = "Palette definitions and app-surface templates for lerp-theme. User themes may live in @config@/lerp/themes; user templates in @config@/lerp/templates."
+
+[[components]]
+id = "fontconfig-emoji"
+name = "Apple emoji fontconfig rule"
+type = "files"
+group = "settings"
+backup = true
+optional = true
+description = "Prefers Apple Color Emoji when installed. Only created when missing; remove if it changes emoji rendering unexpectedly."
+[[components.entries]]
+source = "config/fontconfig/conf.d/75-apple-emoji.conf"
+destination = "@config@/fontconfig/conf.d/75-apple-emoji.conf"
+mode = "644"
+only_if_missing = true
+
+# Helpers
+
+[[components]]
+id = "helpers"
+name = "Lerp helper scripts"
+type = "files"
+group = "helpers"
+backup = true
+description = "Helpers installed into ~/.local/bin. lerp-rice itself stays in the checkout (symlink it if you want it on PATH)."
+[[components.entries]]
+source = "bin/lerp"
+destination = "@bin@/lerp"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-start"
+destination = "@bin@/lerp-start"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-scale-fix"
+destination = "@bin@/lerp-scale-fix"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-window-doctor"
+destination = "@bin@/lerp-window-doctor"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-profile"
+destination = "@bin@/lerp-profile"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-reload"
+destination = "@bin@/lerp-reload"
+mode = "755"
+[[components.entries]]
+source = "bin/dock-app-click"
+destination = "@bin@/dock-app-click"
+mode = "755"
+[[components.entries]]
+source = "bin/hypr-titlebars"
+destination = "@bin@/hypr-titlebars"
+mode = "755"
+[[components.entries]]
+source = "bin/hyprdecor-apply"
+destination = "@bin@/hyprdecor-apply"
+mode = "755"
+[[components.entries]]
+source = "bin/nvim-help"
+destination = "@bin@/nvim-help"
+mode = "755"
+[[components.entries]]
+source = "bin/build-hyprdecor"
+destination = "@bin@/build-hyprdecor"
+mode = "755"
+[[components.entries]]
+repo = "core"
+source = "bin/lerp-plugin"
+destination = "@bin@/lerp-plugin"
+mode = "755"
+[[components.entries]]
+repo = "core"
+source = "bin/lerp-appearance"
+destination = "@bin@/lerp-appearance"
+mode = "755"
+[[components.entries]]
+repo = "core"
+source = "bin/lerp-keybinds"
+destination = "@bin@/lerp-keybinds"
+mode = "755"
+[[components.entries]]
+repo = "core"
+source = "bin/lerp-monitor"
+destination = "@bin@/lerp-monitor"
+mode = "755"
+[[components.entries]]
+repo = "core"
+source = "bin/lerp-share"
+destination = "@bin@/lerp-share"
+mode = "755"
+[[components.entries]]
+repo = "core"
+source = "bin/lerp-window"
+destination = "@bin@/lerp-window"
+mode = "755"
+[[components.entries]]
+repo = "core"
+source = "bin/lerp-workspace"
+destination = "@bin@/lerp-workspace"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-theme"
+destination = "@bin@/lerp-theme"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-setup"
+destination = "@bin@/lerp-setup"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-bootstrap"
+destination = "@bin@/lerp-bootstrap"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-update"
+destination = "@bin@/lerp-update"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-session"
+destination = "@bin@/lerp-session"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-ime"
+destination = "@bin@/lerp-ime"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-a11y"
+destination = "@bin@/lerp-a11y"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-brightness-keyboard"
+destination = "@bin@/lerp-brightness-keyboard"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-sensors"
+destination = "@bin@/lerp-sensors"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-battery"
+destination = "@bin@/lerp-battery"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-config"
+destination = "@bin@/lerp-config"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-restore"
+destination = "@bin@/lerp-restore"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-settings"
+destination = "@bin@/lerp-settings"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-portal-globalshortcuts"
+destination = "@bin@/lerp-portal-globalshortcuts"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-portal-setup"
+destination = "@bin@/lerp-portal-setup"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-shell-select"
+destination = "@bin@/lerp-shell-select"
+mode = "755"
+[[components.entries]]
+source = "lib/lerp-common.sh"
+destination = "@data@/lerp/lib/lerp-common.sh"
+mode = "644"
+# Built by install.sh before the manifest is applied; the CLI wrappers call it.
+[[components.entries]]
+source = "build/tools/lerp-dev"
+destination = "@bin@/lerp-dev"
+mode = "755"
+optional = true
+
+[[components]]
+id = "completions"
+name = "Shell completions for lerp"
+type = "files"
+group = "completions"
+backup = true
+description = "Zsh, Bash and Fish tab completions for the unified lerp CLI."
+[[components.entries]]
+source = "completions/_lerp"
+destination = "@data@/zsh/site-functions/_lerp"
+mode = "644"
+[[components.entries]]
+source = "completions/lerp.bash"
+destination = "@data@/bash-completion/completions/lerp"
+mode = "644"
+[[components.entries]]
+source = "completions/lerp.fish"
+destination = "@data@/fish/vendor_completions.d/lerp.fish"
+mode = "644"
+
+[[components]]
+id = "session"
+name = "Wayland session entry"
+type = "files"
+group = "session"
+backup = true
+description = "Lerp session entry for a display manager. User-local destination; docs/session.md explains the system-wide path for SDDM/greetd."
+[[components.entries]]
+source = "applications/lerp-session.desktop"
+destination = "@data@/wayland-sessions/lerp-session.desktop"
+mode = "644"
+
+[[components]]
+id = "launchers"
+name = "Application launchers"
+type = "files"
+group = "launchers"
+backup = true
+description = "Desktop entries so Lerp Settings appears in Spotlight and other launchers."
+[[components.entries]]
+source = "applications/org.lerp.Settings.desktop"
+destination = "@data@/applications/org.lerp.Settings.desktop"
+mode = "644"
+
+# Window plugin
+
+[[components]]
+id = "window-plugin-source"
+name = "Hyprland window plugin source"
+type = "tree"
+group = "plugin"
+repo = "hyprdecor"
+source = "."
+destination = "@data@/lerp/hyprdecor"
+backup = true
+description = "C++ source and build.sh from hyprdecor. Installed so build-hyprdecor works outside the checkout."
+
+[[components]]
+id = "settings-core-build"
+name = "Build the SettingsCore QML plugin"
+type = "build"
+group = "core"
+repo = "core"
+source = "settings-core"
+command = "sh @core@/settings-core/build.sh --no-tests --prefix @data@/lerp/qml --schema-dir @core@/qml/LerpCore/settings/schema"
+description = "Compiles the local C++ settings core (SettingsCore, LerpFiles, LerpPlugins, LerpSystem) from core/settings-core and installs the QML modules to @data@/lerp/qml. The running shell imports them through QML_IMPORT_PATH, which lerp-start sets."
+
+[[components]]
+id = "window-plugin-build"
+name = "Build hyprdecor"
+type = "build"
+group = "plugin"
+repo = "hyprdecor"
+command = "sh @data@/lerp/hyprdecor/build.sh"
+description = "Compiles hyprdecor.so into @data@/hyprdecor and writes the built-for stamp read by hyprland.lua."
+
+# Reference material (listed, not installed)
+
+[[components]]
+id = "examples"
+name = "Machine snippets and examples"
+type = "reference"
+source = "examples"
+description = "Not installed automatically. Copy into your untracked machine block."
+
+[[components]]
+id = "docs"
+name = "Documentation"
+type = "reference"
+source = "docs"
+description = "Repository documentation; also readable from the checkout."
+
+[[components]]
+id = "compositor"
+name = "Pinned hyprlerp compositor scripts and lockfile"
+type = "reference"
+source = "compositor"
+description = "Build, test, nested runner and GDM session installer for hyprlerp. Not run automatically by install.sh."
+
+
