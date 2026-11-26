@@ -1,0 +1,668 @@
+{
+  "assumptions": {
+    "compositor": "Hyprland >= 0.55 with a Lua config (hyprland.lua); the compositor-side window plugin requires Hyprland >= 0.57; full native floating and Liquid Glass require the pinned hyprlerp fork (compositor/hyprlerp.lock)",
+    "distro": "Arch-oriented; other distributions need equivalent package names",
+    "notes": "No root operations, no package installation, no service enablement. Review the package list and install dependencies yourself.",
+    "package_manager": false,
+    "platform": "Linux, Wayland",
+    "shell": "Quickshell >= 0.3.0 (0.3.2 recommended)"
+  },
+  "components": [
+    {
+      "backup": true,
+      "description": "Shared LerpCore QML services, settings schema, and built-in plugins installed onto QML_IMPORT_PATH.",
+      "destination": "@data@/lerp/qml/LerpCore",
+      "group": "core",
+      "id": "lerp-core-qml",
+      "name": "LerpCore shared QML module",
+      "repo": "core",
+      "source": "qml/LerpCore",
+      "type": "tree"
+    },
+    {
+      "backup": true,
+      "description": "Mac shell: menu bar, Dock, desktop, widgets, shaders and UI kit. Linked to @config@/quickshell/Lerp by install.sh and lerp-shell-select.",
+      "destination": "@config@/quickshell/Mac",
+      "group": "shell",
+      "id": "shell",
+      "name": "Mac (Quickshell config)",
+      "repo": "mac",
+      "source": "config/quickshell/Mac",
+      "type": "tree"
+    },
+    {
+      "backup": true,
+      "description": "Separate Quickshell Settings process with its own AppId, desktop entry and lifecycle. Reuses the settings pages.",
+      "destination": "@config@/quickshell/LerpSettings",
+      "group": "shell",
+      "id": "lerp-settings-app",
+      "name": "Standalone Settings application",
+      "repo": "mac",
+      "source": "config/quickshell/LerpSettings",
+      "type": "tree"
+    },
+    {
+      "backup": true,
+      "description": "Separate Quickshell process for the session lock; prebuilt shaders included.",
+      "destination": "@config@/quickshell/LerpLock",
+      "group": "shell",
+      "id": "lock",
+      "name": "LerpLock (Quickshell config)",
+      "repo": "mac",
+      "source": "config/quickshell/LerpLock",
+      "type": "tree"
+    },
+    {
+      "backup": true,
+      "description": "hyprland.lua (entry point, plugin load, preserved user block), lerp.lua (autostart, shell keys, hardware keys), lerp-paths.lua (XDG roots) and the user-owned conf.d/99-local.lua.",
+      "entries": [
+        {
+          "destination": "@config@/hypr/hyprland.lua",
+          "merge": "user-block",
+          "mode": "644",
+          "source": "config/hypr/hyprland.lua"
+        },
+        {
+          "destination": "@config@/hypr/lerp.lua",
+          "mode": "644",
+          "source": "config/hypr/lerp.lua"
+        },
+        {
+          "destination": "@config@/hypr/lerp-paths.lua",
+          "mode": "644",
+          "source": "config/hypr/lerp-paths.lua"
+        },
+        {
+          "destination": "@config@/hypr/conf.d/99-local.lua",
+          "mode": "644",
+          "only_if_missing": true,
+          "source": "config/hypr/user/99-local.lua"
+        }
+      ],
+      "group": "hypr",
+      "id": "hypr-entry",
+      "name": "Hyprland entry files",
+      "type": "files"
+    },
+    {
+      "backup": true,
+      "description": "Monitors, environment, look and feel, input, binds, window rules, accessibility and the nvim-help rule.",
+      "destination": "@config@/hypr/conf.d",
+      "group": "hypr",
+      "id": "hypr-conf-d",
+      "name": "Hyprland conf.d modules",
+      "source": "config/hypr/conf.d",
+      "type": "tree"
+    },
+    {
+      "backup": false,
+      "description": "Only created when missing. LerpLock's enable-sleep-lock.sh maintains the live file and preserves an existing hook.",
+      "entries": [
+        {
+          "destination": "@config@/hypr/hypridle.conf",
+          "mode": "600",
+          "only_if_missing": true,
+          "source": "config/hypr/hypridle.conf"
+        }
+      ],
+      "group": "hypr",
+      "id": "hypr-idle",
+      "name": "Hypridle pre-sleep hook",
+      "optional": true,
+      "type": "files"
+    },
+    {
+      "backup": true,
+      "description": "Wallpaper, Game Mode and sound helpers called by the shell at ~/.config/hypr-lerp/scripts.",
+      "destination": "@config@/hypr-lerp",
+      "group": "hypr",
+      "id": "hypr-lerp",
+      "name": "Lerp Hyprland helper tree",
+      "source": "config/hypr-lerp",
+      "type": "tree"
+    },
+    {
+      "backup": false,
+      "description": "Sanitized config.json. Never overwrites an existing file.",
+      "entries": [
+        {
+          "destination": "@config@/lerp/config.json",
+          "mode": "644",
+          "only_if_missing": true,
+          "source": "config/lerp/config.example.json"
+        }
+      ],
+      "group": "settings",
+      "id": "settings",
+      "name": "Lerp settings example",
+      "optional": true,
+      "type": "files"
+    },
+    {
+      "backup": false,
+      "description": "Environment read by lerp-start. Never overwrites an existing file.",
+      "entries": [
+        {
+          "destination": "@config@/lerp/env",
+          "mode": "644",
+          "only_if_missing": true,
+          "source": "config/lerp/env.example"
+        }
+      ],
+      "group": "settings",
+      "id": "env",
+      "name": "Lerp environment example",
+      "optional": true,
+      "type": "files"
+    },
+    {
+      "description": "License and attribution material from lerp installed alongside the desktop.",
+      "entries": [
+        {
+          "destination": "@data@/lerp/licenses/LICENSE",
+          "mode": "644",
+          "source": "LICENSE"
+        },
+        {
+          "destination": "@data@/lerp/licenses/THIRD_PARTY_NOTICES.md",
+          "mode": "644",
+          "source": "THIRD_PARTY_NOTICES.md"
+        },
+        {
+          "destination": "@data@/lerp/licenses/BSD-3-Hyprland.txt",
+          "mode": "644",
+          "source": "LICENSES/BSD-3-Hyprland.txt"
+        },
+        {
+          "destination": "@data@/lerp/licenses/README.md",
+          "mode": "644",
+          "source": "LICENSES/README.md"
+        }
+      ],
+      "group": "settings",
+      "id": "notices",
+      "name": "Third-party notices and license texts",
+      "type": "files"
+    },
+    {
+      "description": "Upstream license texts carried by core.",
+      "entries": [
+        {
+          "destination": "@data@/lerp/licenses/MIT-gemoji.txt",
+          "mode": "644",
+          "source": "LICENSES/MIT-gemoji.txt"
+        },
+        {
+          "destination": "@data@/lerp/licenses/MIT-MacShell.txt",
+          "mode": "644",
+          "source": "LICENSES/MIT-MacShell.txt"
+        }
+      ],
+      "group": "core",
+      "id": "notices-core",
+      "name": "Core third-party license texts",
+      "repo": "core",
+      "type": "files"
+    },
+    {
+      "description": "Upstream license texts carried by mac.",
+      "entries": [
+        {
+          "destination": "@data@/lerp/licenses/OFL-1.1.txt",
+          "mode": "644",
+          "source": "LICENSES/OFL-1.1.txt"
+        },
+        {
+          "destination": "@data@/lerp/licenses/MIT-Hugeicons.txt",
+          "mode": "644",
+          "source": "LICENSES/MIT-Hugeicons.txt"
+        }
+      ],
+      "group": "shell",
+      "id": "notices-mac",
+      "name": "Mac shell third-party license texts",
+      "repo": "mac",
+      "type": "files"
+    },
+    {
+      "backup": false,
+      "description": "Ships the default Golden Gate light/dark wallpaper pair into ~/Pictures/Wallpapers when absent.",
+      "entries": [
+        {
+          "destination": "@home@/Pictures/Wallpapers/Golden Gate-dark.png",
+          "mode": "644",
+          "only_if_missing": true,
+          "source": "config/quickshell/Mac/assets/wallpapers/Golden Gate-dark.png"
+        },
+        {
+          "destination": "@home@/Pictures/Wallpapers/Golden Gate-light.png",
+          "mode": "644",
+          "only_if_missing": true,
+          "source": "config/quickshell/Mac/assets/wallpapers/Golden Gate-light.png"
+        }
+      ],
+      "group": "shell",
+      "id": "wallpapers",
+      "name": "Default wallpapers (Golden Gate light & dark)",
+      "repo": "mac",
+      "type": "files"
+    },
+    {
+      "backup": true,
+      "description": "Palette definitions and app-surface templates for lerp-theme. User themes may live in @config@/lerp/themes; user templates in @config@/lerp/templates.",
+      "destination": "@data@/lerp/themes",
+      "group": "settings",
+      "id": "themes",
+      "name": "Theme definitions and templates",
+      "source": "config/themes",
+      "type": "tree"
+    },
+    {
+      "backup": true,
+      "description": "Prefers Apple Color Emoji when installed. Only created when missing; remove if it changes emoji rendering unexpectedly.",
+      "entries": [
+        {
+          "destination": "@config@/fontconfig/conf.d/75-apple-emoji.conf",
+          "mode": "644",
+          "only_if_missing": true,
+          "source": "config/fontconfig/conf.d/75-apple-emoji.conf"
+        }
+      ],
+      "group": "settings",
+      "id": "fontconfig-emoji",
+      "name": "Apple emoji fontconfig rule",
+      "optional": true,
+      "type": "files"
+    },
+    {
+      "backup": true,
+      "description": "Helpers installed into ~/.local/bin. lerp-rice itself stays in the checkout (symlink it if you want it on PATH).",
+      "entries": [
+        {
+          "destination": "@bin@/lerp",
+          "mode": "755",
+          "source": "bin/lerp"
+        },
+        {
+          "destination": "@bin@/lerp-start",
+          "mode": "755",
+          "source": "bin/lerp-start"
+        },
+        {
+          "destination": "@bin@/lerp-scale-fix",
+          "mode": "755",
+          "source": "bin/lerp-scale-fix"
+        },
+        {
+          "destination": "@bin@/lerp-window-doctor",
+          "mode": "755",
+          "source": "bin/lerp-window-doctor"
+        },
+        {
+          "destination": "@bin@/lerp-profile",
+          "mode": "755",
+          "source": "bin/lerp-profile"
+        },
+        {
+          "destination": "@bin@/lerp-reload",
+          "mode": "755",
+          "source": "bin/lerp-reload"
+        },
+        {
+          "destination": "@bin@/dock-app-click",
+          "mode": "755",
+          "source": "bin/dock-app-click"
+        },
+        {
+          "destination": "@bin@/hypr-titlebars",
+          "mode": "755",
+          "source": "bin/hypr-titlebars"
+        },
+        {
+          "destination": "@bin@/hyprdecor-apply",
+          "mode": "755",
+          "source": "bin/hyprdecor-apply"
+        },
+        {
+          "destination": "@bin@/nvim-help",
+          "mode": "755",
+          "source": "bin/nvim-help"
+        },
+        {
+          "destination": "@bin@/build-hyprdecor",
+          "mode": "755",
+          "source": "bin/build-hyprdecor"
+        },
+        {
+          "destination": "@bin@/lerp-plugin",
+          "mode": "755",
+          "repo": "core",
+          "source": "bin/lerp-plugin"
+        },
+        {
+          "destination": "@bin@/lerp-appearance",
+          "mode": "755",
+          "repo": "core",
+          "source": "bin/lerp-appearance"
+        },
+        {
+          "destination": "@bin@/lerp-keybinds",
+          "mode": "755",
+          "repo": "core",
+          "source": "bin/lerp-keybinds"
+        },
+        {
+          "destination": "@bin@/lerp-monitor",
+          "mode": "755",
+          "repo": "core",
+          "source": "bin/lerp-monitor"
+        },
+        {
+          "destination": "@bin@/lerp-share",
+          "mode": "755",
+          "repo": "core",
+          "source": "bin/lerp-share"
+        },
+        {
+          "destination": "@bin@/lerp-window",
+          "mode": "755",
+          "repo": "core",
+          "source": "bin/lerp-window"
+        },
+        {
+          "destination": "@bin@/lerp-workspace",
+          "mode": "755",
+          "repo": "core",
+          "source": "bin/lerp-workspace"
+        },
+        {
+          "destination": "@bin@/lerp-theme",
+          "mode": "755",
+          "source": "bin/lerp-theme"
+        },
+        {
+          "destination": "@bin@/lerp-setup",
+          "mode": "755",
+          "source": "bin/lerp-setup"
+        },
+        {
+          "destination": "@bin@/lerp-bootstrap",
+          "mode": "755",
+          "source": "bin/lerp-bootstrap"
+        },
+        {
+          "destination": "@bin@/lerp-update",
+          "mode": "755",
+          "source": "bin/lerp-update"
+        },
+        {
+          "destination": "@bin@/lerp-session",
+          "mode": "755",
+          "source": "bin/lerp-session"
+        },
+        {
+          "destination": "@bin@/lerp-ime",
+          "mode": "755",
+          "source": "bin/lerp-ime"
+        },
+        {
+          "destination": "@bin@/lerp-a11y",
+          "mode": "755",
+          "source": "bin/lerp-a11y"
+        },
+        {
+          "destination": "@bin@/lerp-brightness-keyboard",
+          "mode": "755",
+          "source": "bin/lerp-brightness-keyboard"
+        },
+        {
+          "destination": "@bin@/lerp-sensors",
+          "mode": "755",
+          "source": "bin/lerp-sensors"
+        },
+        {
+          "destination": "@bin@/lerp-battery",
+          "mode": "755",
+          "source": "bin/lerp-battery"
+        },
+        {
+          "destination": "@bin@/lerp-config",
+          "mode": "755",
+          "source": "bin/lerp-config"
+        },
+        {
+          "destination": "@bin@/lerp-restore",
+          "mode": "755",
+          "source": "bin/lerp-restore"
+        },
+        {
+          "destination": "@bin@/lerp-settings",
+          "mode": "755",
+          "source": "bin/lerp-settings"
+        },
+        {
+          "destination": "@bin@/lerp-portal-globalshortcuts",
+          "mode": "755",
+          "source": "bin/lerp-portal-globalshortcuts"
+        },
+        {
+          "destination": "@bin@/lerp-portal-setup",
+          "mode": "755",
+          "source": "bin/lerp-portal-setup"
+        },
+        {
+          "destination": "@bin@/lerp-shell-select",
+          "mode": "755",
+          "source": "bin/lerp-shell-select"
+        },
+        {
+          "destination": "@data@/lerp/lib/lerp-common.sh",
+          "mode": "644",
+          "source": "lib/lerp-common.sh"
+        },
+        {
+          "destination": "@bin@/lerp-dev",
+          "mode": "755",
+          "optional": true,
+          "source": "build/tools/lerp-dev"
+        }
+      ],
+      "group": "helpers",
+      "id": "helpers",
+      "name": "Lerp helper scripts",
+      "type": "files"
+    },
+    {
+      "backup": true,
+      "description": "Zsh, Bash and Fish tab completions for the unified lerp CLI.",
+      "entries": [
+        {
+          "destination": "@data@/zsh/site-functions/_lerp",
+          "mode": "644",
+          "source": "completions/_lerp"
+        },
+        {
+          "destination": "@data@/bash-completion/completions/lerp",
+          "mode": "644",
+          "source": "completions/lerp.bash"
+        },
+        {
+          "destination": "@data@/fish/vendor_completions.d/lerp.fish",
+          "mode": "644",
+          "source": "completions/lerp.fish"
+        }
+      ],
+      "group": "completions",
+      "id": "completions",
+      "name": "Shell completions for lerp",
+      "type": "files"
+    },
+    {
+      "backup": true,
+      "description": "Lerp session entry for a display manager. User-local destination; docs/session.md explains the system-wide path for SDDM/greetd.",
+      "entries": [
+        {
+          "destination": "@data@/wayland-sessions/lerp-session.desktop",
+          "mode": "644",
+          "source": "applications/lerp-session.desktop"
+        }
+      ],
+      "group": "session",
+      "id": "session",
+      "name": "Wayland session entry",
+      "type": "files"
+    },
+    {
+      "backup": true,
+      "description": "Desktop entries so Lerp Settings appears in Spotlight and other launchers.",
+      "entries": [
+        {
+          "destination": "@data@/applications/org.lerp.Settings.desktop",
+          "mode": "644",
+          "source": "applications/org.lerp.Settings.desktop"
+        }
+      ],
+      "group": "launchers",
+      "id": "launchers",
+      "name": "Application launchers",
+      "type": "files"
+    },
+    {
+      "backup": true,
+      "description": "C++ source and build.sh from hyprdecor. Installed so build-hyprdecor works outside the checkout.",
+      "destination": "@data@/lerp/hyprdecor",
+      "group": "plugin",
+      "id": "window-plugin-source",
+      "name": "Hyprland window plugin source",
+      "repo": "hyprdecor",
+      "source": ".",
+      "type": "tree"
+    },
+    {
+      "command": "sh @core@/settings-core/build.sh --no-tests --prefix @data@/lerp/qml --schema-dir @core@/qml/LerpCore/settings/schema",
+      "description": "Compiles the local C++ settings core (SettingsCore, LerpFiles, LerpPlugins, LerpSystem) from core/settings-core and installs the QML modules to @data@/lerp/qml. The running shell imports them through QML_IMPORT_PATH, which lerp-start sets.",
+      "group": "core",
+      "id": "settings-core-build",
+      "name": "Build the SettingsCore QML plugin",
+      "repo": "core",
+      "source": "settings-core",
+      "type": "build"
+    },
+    {
+      "command": "sh @data@/lerp/hyprdecor/build.sh",
+      "description": "Compiles hyprdecor.so into @data@/hyprdecor and writes the built-for stamp read by hyprland.lua.",
+      "group": "plugin",
+      "id": "window-plugin-build",
+      "name": "Build hyprdecor",
+      "repo": "hyprdecor",
+      "type": "build"
+    },
+    {
+      "description": "Not installed automatically. Copy into your untracked machine block.",
+      "id": "examples",
+      "name": "Machine snippets and examples",
+      "source": "examples",
+      "type": "reference"
+    },
+    {
+      "description": "Repository documentation; also readable from the checkout.",
+      "id": "docs",
+      "name": "Documentation",
+      "source": "docs",
+      "type": "reference"
+    },
+    {
+      "description": "Build, test, nested runner and GDM session installer for hyprlerp. Not run automatically by install.sh.",
+      "id": "compositor",
+      "name": "Pinned hyprlerp compositor scripts and lockfile",
+      "source": "compositor",
+      "type": "reference"
+    }
+  ],
+  "manifest_version": 1,
+  "packages": {
+    "build": [
+      "base-devel",
+      "pkg-config",
+      "lua54",
+      "pixman",
+      "libdrm",
+      "libinput",
+      "systemd-libs",
+      "wayland",
+      "libxkbcommon"
+    ],
+    "optional": [
+      "grim",
+      "slurp",
+      "wl-clipboard",
+      "cliphist",
+      "libnotify",
+      "brightnessctl",
+      "ddcutil",
+      "networkmanager",
+      "bluez",
+      "bluez-utils",
+      "pipewire",
+      "wireplumber",
+      "upower",
+      "power-profiles-daemon",
+      "inter-font",
+      "ttf-jetbrains-mono-nerd",
+      "inotify-tools",
+      "gpu-screen-recorder",
+      "wf-recorder",
+      "hyprpicker",
+      "hyprsunset",
+      "awww",
+      "mpvpaper",
+      "ffmpeg",
+      "zenity",
+      "kdialog",
+      "fastfetch",
+      "playerctl",
+      "gtk4",
+      "adw-gtk-theme",
+      "hypridle",
+      "xdg-desktop-portal-hyprland",
+      "xdg-desktop-portal-gtk",
+      "flatpak",
+      "imagemagick",
+      "openbsd-netcat",
+      "wtype",
+      "kitty",
+      "nautilus",
+      "zen-browser",
+      "gnome-keyring",
+      "cups",
+      "cups-pk-helper",
+      "system-config-printer",
+      "fcitx5",
+      "fcitx5-gtk",
+      "fcitx5-qt",
+      "fcitx5-configtool",
+      "lm_sensors",
+      "orca"
+    ],
+    "required": [
+      "hyprland",
+      "quickshell",
+      "qt6-base",
+      "qt6-declarative",
+      "qt6-wayland",
+      "qt6-svg",
+      "qt6-shadertools",
+      "jq",
+      "glib2",
+      "fontconfig",
+      "xdg-user-dirs"
+    ]
+  },
+  "rice": {
+    "description": "A lighter GTK/GNOME-adjacent Hyprland desktop with a currently macOS-inspired shell: Lerp, LerpLock, window plugin, helpers and Lua config.",
+    "license": "GPL-3.0-or-later AND OFL-1.1",
+    "name": "lerp-rice",
+    "repository_layout": "component-based XDG layout",
+    "version": "1.0.0"
+  }
+}
