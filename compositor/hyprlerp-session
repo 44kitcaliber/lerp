@@ -1,0 +1,31 @@
+#!/bin/sh
+# Start a Lerp session on hyprlerp, the pinned build in
+# compositor/hyprlerp.lock, instead of the system Hyprland.
+#
+# GDM runs this from the "Lerp" session entry. The stock "Hyprland"
+# entry stays untouched, so logging out and picking it is always the way back.
+#
+# HYPRLERP_PREFIX  install prefix (default: $XDG_DATA_HOME/lerp/hyprlerp)
+set -eu
+
+prefix=${HYPRLERP_PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}/lerp/hyprlerp}
+if [ ! -x "$prefix/bin/Hyprland" ] || [ ! -x "$prefix/bin/start-hyprland" ]; then
+    # Never leave the user at a blank screen: fall back to the system build.
+    echo "hyprlerp-session: no build at $prefix, starting the system Hyprland" >&2
+    exec /usr/bin/start-hyprland "$@"
+fi
+
+if command -v ldd >/dev/null 2>&1 && ldd "$prefix/bin/Hyprland" 2>/dev/null | grep -q 'not found'; then
+    # Rolling-release soname bumps (e.g. libhyprgraphics) invalidate a local
+    # build until compositor/build.sh is re-run; fall back instead of looping to GDM.
+    echo "hyprlerp-session: $prefix/bin/Hyprland has missing shared libraries (re-run compositor/build.sh); falling back to system Hyprland" >&2
+    exec /usr/bin/start-hyprland "$@"
+fi
+
+export LERP_COMPOSITOR=hyprlerp
+# hyprctl and hyprpm from the same build; pkg-config finds its headers, so the
+# window plugin is built against this compositor (hyprdecor/build.sh).
+export PATH="$prefix/bin:$PATH"
+export PKG_CONFIG_PATH="$prefix/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+
+exec "$prefix/bin/start-hyprland" --path "$prefix/bin/Hyprland" "$@"
