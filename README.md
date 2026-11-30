@@ -1,9 +1,64 @@
-# lerp
+# Lerp
 
-Declarative Hyprland + Quickshell desktop session, Lua compositor config, and CLI tools.
+A Wayland desktop built on **Hyprland** (`hyprlerp`) and **Quickshell**.
 
-## Layout
+Menu bar, Dock, Control Center, Spotlight, notifications, desktop icons, a standalone Settings app, an isolated lock screen (`LerpLock`), compositor-side title bars and genie minimize (`hyprdecor`), and compositor Liquid Glass (`hyprlerp`).
 
-- `config/hypr/` — Hyprland Lua configuration
-- `bin/` — Session and helper scripts
-- `tools/lerp-dev/` — Native developer/validation CLI
+## Install
+
+On Arch Linux (and Arch-based distros), run the interactive installer:
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/thelerp/lerp/main/setup.sh)
+```
+
+Or clone and preview first:
+
+```sh
+git clone https://github.com/thelerp/lerp.git ~/lerp/lerp
+cd ~/lerp/lerp
+./setup.sh --dry-run
+./setup.sh
+```
+
+`setup.sh` handles Arch packages, sibling repos, building `hyprlerp` privately in `~/.local/share/lerp/hyprlerp`, applying configs with automatic backups, and enabling services. For manual non-root installation or other distros, see [`docs/install.md`](docs/install.md).
+
+## Repositories
+
+Lerp is split into five repositories under [github.com/thelerp](https://github.com/thelerp):
+
+| Repo | Role |
+| --- | --- |
+| [**`lerp`**](https://github.com/thelerp/lerp) | Hyprland Lua config, themes, session & CLI helpers, installer, docs |
+| [**`core`**](https://github.com/thelerp/core) | Shared `LerpCore` QML services, C++ `SettingsCore` modules, plugin runtime |
+| [**`mac`**](https://github.com/thelerp/mac) | macOS-inspired shell frontend, standalone Settings app, and `LerpLock` |
+| [**`hyprdecor`**](https://github.com/thelerp/hyprdecor) | C++ Hyprland plugin for title bars, adaptive tinting, and genie minimize |
+| [**`hyprlerp`**](https://github.com/thelerp/hyprlerp) | Pinned Hyprland fork (`v0.57.2`) with native floating and Liquid Glass |
+
+One shared core (`core`) supports swappable shell frontends (`mac` is the currently shipped shell; `shell` is planned).
+
+## Highlights
+
+- **Compositor Liquid Glass & title bars** — 4K SDF refraction in `hyprlerp`, adaptive per-app title-bar tinting and genie minimize in `hyprdecor`, plus a `lerp-profile lite` fallback.
+- **Native settings & CLI** — standalone Settings app backed by C++ `SettingsCore` (typed schema, atomic writes) and `lerp-config`.
+- **Isolated lock screen** — `LerpLock` runs as a separate process so a shell crash never unlocks the session.
+- **Built-in theming & plugins** — wallpaper-aware `lerp-theme` for GTK 3/4, terminals, and Qt, plus 10 built-in plugins.
+- **Safe updates & rollback** — `lerp-update` backs up configs and rolls back plugin rebuild failures; machine overrides live in `~/.config/hypr/conf.d/99-local.lua`.
+
+## Quick commands
+
+```sh
+lerp-reload                # guarded reload (avoid bare `hyprctl reload`)
+lerp-profile lite | full   # switch between Frost and Liquid Glass
+lerp-restore --latest      # restore previous config backup
+./uninstall.sh --dry-run   # preview uninstall
+```
+
+## Docs & tests
+
+- Documentation map: [`docs/README.md`](docs/README.md) ([install](docs/install.md), [architecture](docs/architecture.md), [keybinds](docs/keybinds.md), [session](docs/session.md), [release](docs/release.md))
+- Run offline tests in any repo: `sh tests/run.sh` (`bash tests/run.sh` in `hyprdecor`)
+
+## License
+
+GNU General Public License v3.0 or later (`GPL-3.0-or-later`) — see [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). `hyprlerp` remains under Hyprland's `BSD-3-Clause` license; sibling repositories carry their own third-party notices.
