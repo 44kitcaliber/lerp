@@ -65,6 +65,30 @@ entries are not migrated; sizes are re-learned on first use).
 Verify the installer mapping with `./install.sh --dry-run --skip-deps | grep -i wayland-sessions`.
 `desktop-file-validate` reports `DesktopNames` as an unknown key; that is expected.
 
+## Lerp Greeter (`greetd`, recommended)
+
+Lerp's native Wayland display manager lives in the sibling [`greeter`](https://github.com/thelerp/greeter)
+repository (`../greeter`): `greetd` launches a locked-down Hyprland greeter session running a
+self-contained Quickshell frontend (`Quickshell.Services.Greetd`).
+
+Preview inside your current desktop without touching `/etc/greetd`:
+
+```sh
+cd ../greeter
+LERP_GREETER_DEBUG=1 LERP_GREETER_PREVIEW=1 qs -p ./qml
+```
+
+Install system-wide (opt-in root step; backs up `/etc/greetd/config.toml`):
+
+```sh
+cd ../greeter
+./scripts/install.sh --dry-run
+./scripts/install.sh              # or --seamless for LUKS auto-login + greeter on logout
+```
+
+To mirror your wallpaper, avatar, dark mode, and monitor/keyboard overrides for the unprivileged
+`greeter` user, run `lerp-greeter-sync` (or `lerp-greeter-sync --system`).
+
 ## greetd + tuigreet (manual, root)
 
 Install greetd and tuigreet with your package manager, then start from

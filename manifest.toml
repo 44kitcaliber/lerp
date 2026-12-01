@@ -188,6 +188,10 @@ source = "config/hypr/user/99-local.lua"
 destination = "@config@/hypr/conf.d/99-local.lua"
 mode = "644"
 only_if_missing = true
+[[components.entries]]
+source = "config/hypr/xdph.conf"
+destination = "@config@/hypr/xdph.conf"
+mode = "644"
 
 [[components]]
 id = "hypr-conf-d"
@@ -502,6 +506,10 @@ mode = "755"
 [[components.entries]]
 source = "bin/lerp-shell-select"
 destination = "@bin@/lerp-shell-select"
+mode = "755"
+[[components.entries]]
+source = "bin/lerp-share-picker"
+destination = "@bin@/lerp-share-picker"
 mode = "755"
 [[components.entries]]
 source = "lib/lerp-common.sh"

@@ -93,7 +93,7 @@ glassLayerRule({ name = "lerp-globalshortcuts", match = { namespace = "lerp-glob
 glassLayerRule({ name = "lerp-plugins", match = { namespace = "^lerp-plugin-(menu|overlay)-" }, blur = true, ignore_alpha = 0.06, no_anim = true })
 hl.layer_rule({ name = "lerp-desktop", match = { namespace = "lerp-desktop" }, blur = true, ignore_alpha = 0.21, no_anim = true })
 
-for _, name in ipairs({ "lerp-bar-bg", "lerp-screenshot", "selection", "hyprpicker" }) do
+for _, name in ipairs({ "lerp-bar-bg", "lerp-screenshot", "lerp-dialog", "selection", "hyprpicker" }) do
     hl.layer_rule({ name = name, match = { namespace = name }, no_anim = true })
 end
 

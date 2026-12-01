@@ -223,6 +223,27 @@ BG_XML = """
 </node>
 """
 
+AC_XML = """
+<node>
+  <interface name="org.freedesktop.impl.portal.AppChooser">
+    <method name="ChooseApplication">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="parent_window" direction="in"/>
+      <arg type="as" name="choices" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="response" direction="out"/>
+      <arg type="a{sv}" name="results" direction="out"/>
+    </method>
+    <method name="UpdateChoices">
+      <arg type="o" name="handle" direction="in"/>
+      <arg type="as" name="choices" direction="in"/>
+    </method>
+    <property name="version" type="u" access="read"/>
+  </interface>
+</node>
+"""
+
 SS_XML = """
 <node>
   <interface name="org.freedesktop.ScreenSaver">
@@ -733,6 +754,7 @@ class LerpPortalBackend:
             (RD_XML, self._on_rd_call, self._on_rd_get_prop),
             (WP_XML, self._on_wp_call, self._on_wp_get_prop),
             (BG_XML, self._on_bg_call, self._on_bg_get_prop),
+            (AC_XML, self._on_ac_call, self._on_ac_get_prop),
         ):
             iface = Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0]
             self.conn.register_object(OBJECT_PATH, iface, call_cb, prop_cb, None)
@@ -852,6 +874,13 @@ class LerpPortalBackend:
                 bool(msg.get("accepted", False)),
                 bool(msg.get("remember", True)),
             )
+        elif kind == "appchooser_result":
+            self._finish_ac_prompt(
+                str(msg.get("requestId", "")),
+                bool(msg.get("accepted", False)),
+                str(msg.get("appId", "")),
+                bool(msg.get("remember", False)),
+            )
 
     def _register_session_obj(self, session_handle: str, kind: str) -> None:
         if session_handle in self.session_regs:
@@ -901,6 +930,8 @@ class LerpPortalBackend:
     def _dispatch_prompt(self, req_id: str, pend: dict[str, Any]) -> None:
         if pend.get("kind") == "rd":
             self._send_rd_prompt_to_shell(req_id, pend)
+        elif pend.get("kind") == "ac":
+            self._send_ac_prompt_to_shell(req_id, pend)
         else:
             self._send_gs_prompt_to_shell(req_id, pend)
 
@@ -1351,6 +1382,76 @@ class LerpPortalBackend:
         except Exception as exc:
             log(f"Background.{method} error: {exc}")
             inv.return_dbus_error("org.freedesktop.portal.Error.Failed", str(exc))
+
+    def _on_ac_get_prop(self, _c, _s, _p, _i, prop: str) -> GLib.Variant | None:
+        return GLib.Variant("u", 2) if prop == "version" else None
+
+    def _on_ac_call(self, _c, _s, _p, _i, method, params, inv) -> None:
+        try:
+            if method == "UpdateChoices":
+                inv.return_value(None)
+                return
+            if method != "ChooseApplication":
+                inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+                return
+            handle, app_id, _parent, choices, options = params.unpack()
+            req_id = str(uuid.uuid4())
+            resolved: list[dict[str, str]] = []
+            for raw_id in choices or []:
+                cid = str(raw_id).strip()
+                if not cid:
+                    continue
+                name, icon = resolve_app_info(cid)
+                resolved.append({"id": cid, "name": name or cid, "icon": icon or cid})
+            pend = {
+                "kind": "ac",
+                "request_path": str(handle),
+                "invocation": inv,
+                "app_id": str(app_id or ""),
+                "filename": str(options.get("filename", "") or ""),
+                "content_type": str(options.get("content_type", "") or ""),
+                "last_choice": str(options.get("last_choice", "") or ""),
+                "choices": resolved,
+                "sent": False,
+            }
+            self.pending_prompts[req_id] = pend
+            self._register_request_obj(str(handle), req_id)
+            if not self._send_ac_prompt_to_shell(req_id, pend):
+                GLib.timeout_add_seconds(5, self._timeout_unsent_prompt, req_id)
+        except Exception as exc:
+            log(f"AppChooser.{method} error: {exc}")
+            inv.return_dbus_error("org.freedesktop.portal.Error.Failed", str(exc))
+
+    def _send_ac_prompt_to_shell(self, req_id: str, pend: dict[str, Any]) -> bool:
+        payload = {
+            "type": "appchooser_prompt",
+            "requestId": req_id,
+            "filename": pend.get("filename", ""),
+            "contentType": pend.get("content_type", ""),
+            "lastChoice": pend.get("last_choice", ""),
+            "choices": pend.get("choices", []),
+        }
+        if self._send_shell(payload):
+            pend["sent"] = True
+            return True
+        return False
+
+    def _finish_ac_prompt(self, req_id: str, accepted: bool, app_id: str, remember: bool) -> None:
+        pend = self.pending_prompts.pop(req_id, None)
+        if not pend:
+            return
+        self._unregister_request_obj(pend.get("request_path"))
+        chosen = app_id.strip()
+        if not accepted or not chosen:
+            pend["invocation"].return_value(GLib.Variant("(ua{sv})", (1, {})))
+            return
+        ctype = str(pend.get("content_type", "")).strip()
+        if remember and ctype and shutil.which("xdg-mime"):
+            desktop = chosen if chosen.endswith(".desktop") else f"{chosen}.desktop"
+            run_quiet(["xdg-mime", "default", desktop, ctype], timeout=3.0)
+        pend["invocation"].return_value(
+            GLib.Variant("(ua{sv})", (0, {"choice": GLib.Variant("s", chosen)}))
+        )
 
 
 def main() -> int:

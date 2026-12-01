@@ -77,6 +77,11 @@
           "mode": "644",
           "only_if_missing": true,
           "source": "config/hypr/user/99-local.lua"
+        },
+        {
+          "destination": "@config@/hypr/xdph.conf",
+          "mode": "644",
+          "source": "config/hypr/xdph.conf"
         }
       ],
       "group": "hypr",
@@ -454,6 +459,11 @@
           "destination": "@bin@/lerp-shell-select",
           "mode": "755",
           "source": "bin/lerp-shell-select"
+        },
+        {
+          "destination": "@bin@/lerp-share-picker",
+          "mode": "755",
+          "source": "bin/lerp-share-picker"
         },
         {
           "destination": "@data@/lerp/lib/lerp-common.sh",

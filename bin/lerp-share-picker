@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# Custom xdg-desktop-portal-hyprland ScreenCast share picker bridging XDPH
+# (`XDPH_WINDOW_SHARING_LIST`) to Lerp's native ScreenShareDialog via PortalBridge.
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import uuid
+from typing import Any
+
+
+def parse_windows(raw: str) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for chunk in raw.split("[HE>]"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if "[HC>]" in chunk:
+            chunk = chunk.split("[HC>]", 1)[1]
+        parts = chunk.split("[HT>]")
+        if len(parts) < 3:
+            continue
+        win_id = parts[0].strip()
+        app_class = parts[1].strip() or "Window"
+        title = parts[2].strip() or app_class
+        handle = parts[3].strip() if len(parts) >= 4 else win_id
+        if win_id:
+            out.append({"id": win_id, "appClass": app_class, "title": title, "handle": handle})
+    return out
+
+
+def query_monitors() -> list[dict[str, Any]]:
+    try:
+        res = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=2.0)
+        if res.returncode != 0:
+            return []
+        data = json.loads(res.stdout)
+        if not isinstance(data, list):
+            return []
+        return [
+            {
+                "name": str(m.get("name", "")),
+                "description": str(m.get("description") or m.get("name", "")),
+                "width": int(m.get("width", 0)),
+                "height": int(m.get("height", 0)),
+                "refreshRate": float(m.get("refreshRate", 60.0)),
+                "scale": float(m.get("scale", 1.0)),
+                "focused": bool(m.get("focused", False)),
+            }
+            for m in data
+            if m.get("name")
+        ]
+    except Exception:
+        return []
+
+
+def fallback_picker() -> int:
+    alt = shutil.which("hyprland-share-picker")
+    if alt:
+        os.execv(alt, [alt, *sys.argv[1:]])
+    return 1
+
+
+def main() -> int:
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    sock_path = os.path.join(runtime_dir, "lerp-globalshortcuts.sock")
+    if not os.path.exists(sock_path):
+        return fallback_picker()
+
+    allow_restore = "-r" in sys.argv[1:] or "--allow-restore" in sys.argv[1:] or True
+    windows = parse_windows(os.environ.get("XDPH_WINDOW_SHARING_LIST", ""))
+    monitors = query_monitors()
+    req_id = str(uuid.uuid4())
+
+    payload = {
+        "type": "screencast_prompt",
+        "requestId": req_id,
+        "appName": os.environ.get("XDPH_APP_NAME", ""),
+        "allowRestore": allow_restore,
+        "monitors": monitors,
+        "windows": windows,
+    }
+
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(300.0)
+        sock.connect(sock_path)
+        sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        buf = b""
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                return 1
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                line = line.strip()
+                if not line:
+                    continue
+                msg = json.loads(line.decode("utf-8"))
+                if msg.get("type") == "screencast_result" and msg.get("requestId") == req_id:
+                    if msg.get("accepted") and msg.get("selection"):
+                        sys.stdout.write(str(msg["selection"]) + "\n")
+                        sys.stdout.flush()
+                        return 0
+                    return 1
+    except Exception:
+        return fallback_picker()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

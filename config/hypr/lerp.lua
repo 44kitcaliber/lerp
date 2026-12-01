@@ -54,6 +54,7 @@ hl.bind("ALT + TAB", hl.dsp.global("lerp:switcher-next"))
 hl.bind("ALT + SHIFT + TAB", hl.dsp.global("lerp:switcher-prev"))
 hl.bind("CTRL + ALT + W", hl.dsp.global("lerp:wallpapers"))
 hl.bind("PRINT", hl.dsp.global("lerp:screenshot-region"))
+hl.bind("SUPER + ALT + Escape", hl.dsp.global("lerp:force-quit"))
 
 -- Releasing left Alt commits the switcher and still reaches the focused client.
 hl.bind("ALT_L", hl.dsp.global("lerp:switcher-commit"),
