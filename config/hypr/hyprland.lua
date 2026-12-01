@@ -116,6 +116,167 @@ hl.bind("SUPER + comma", hl.dsp.global("lerp:settings"))
 -- User shortcut overrides managed by Lerp Settings.
 pcall(dofile, Paths.config("lerp/shortcuts.lua"))
 
+-- Persisted display rules saved by Lerp Settings (before the user block so manual overrides still win).
+local function parse_json(src)
+    if type(src) ~= "string" then return nil end
+    local i, n = 1, #src
+    local function skip_ws()
+        local _, e = src:find("^[ \t\r\n]*", i)
+        i = (e or (i - 1)) + 1
+    end
+    local parse_val
+    local function parse_str()
+        i = i + 1
+        local out = {}
+        while i <= n do
+            local c = src:sub(i, i)
+            if c == '"' then i = i + 1; return table.concat(out) end
+            if c == "\\" then
+                i = i + 1
+                local esc = src:sub(i, i)
+                local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+                if map[esc] then
+                    out[#out + 1] = map[esc]
+                    i = i + 1
+                elseif esc == "u" then
+                    local hex = src:sub(i + 1, i + 4)
+                    if not hex:match("^%x%x%x%x$") then return nil end
+                    local cp = tonumber(hex, 16)
+                    if utf8 and cp and (cp < 0xD800 or cp > 0xDFFF) then
+                        out[#out + 1] = utf8.char(cp)
+                    end
+                    i = i + 5
+                else
+                    return nil
+                end
+            else
+                local s, e = src:find('^[^"\\]+', i)
+                if not s then return nil end
+                out[#out + 1] = src:sub(s, e)
+                i = e + 1
+            end
+        end
+        return nil
+    end
+    local function parse_num()
+        local s, e = src:find("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", i)
+        if not s then return nil end
+        local raw = src:sub(s, e)
+        local v = tonumber(raw)
+        if v == nil then return nil end
+        i = e + 1
+        return v
+    end
+    local function parse_arr()
+        i = i + 1
+        local out = {}
+        skip_ws()
+        if src:sub(i, i) == "]" then i = i + 1; return out end
+        while i <= n do
+            local v, ok = parse_val()
+            if not ok then return nil end
+            out[#out + 1] = v
+            skip_ws()
+            local c = src:sub(i, i)
+            if c == "]" then i = i + 1; return out end
+            if c ~= "," then return nil end
+            i = i + 1
+            skip_ws()
+        end
+        return nil
+    end
+    local function parse_obj()
+        i = i + 1
+        local out = {}
+        skip_ws()
+        if src:sub(i, i) == "}" then i = i + 1; return out end
+        while i <= n do
+            if src:sub(i, i) ~= '"' then return nil end
+            local k = parse_str()
+            if k == nil then return nil end
+            skip_ws()
+            if src:sub(i, i) ~= ":" then return nil end
+            i = i + 1
+            skip_ws()
+            local v, ok = parse_val()
+            if not ok then return nil end
+            out[k] = v
+            skip_ws()
+            local c = src:sub(i, i)
+            if c == "}" then i = i + 1; return out end
+            if c ~= "," then return nil end
+            i = i + 1
+            skip_ws()
+        end
+        return nil
+    end
+    parse_val = function()
+        skip_ws()
+        local c = src:sub(i, i)
+        if c == '"' then local s = parse_str(); return s, s ~= nil end
+        if c == "{" then local o = parse_obj(); return o, o ~= nil end
+        if c == "[" then local a = parse_arr(); return a, a ~= nil end
+        if src:sub(i, i + 3) == "true" then i = i + 4; return true, true end
+        if src:sub(i, i + 4) == "false" then i = i + 5; return false, true end
+        if src:sub(i, i + 3) == "null" then i = i + 4; return nil, true end
+        local num = parse_num()
+        if num ~= nil then return num, true end
+        return nil, false
+    end
+    local val, ok = parse_val()
+    if not ok then return nil end
+    skip_ws()
+    if i <= n then return nil end
+    return val
+end
+
+local function normalize_display_mode(raw)
+    if type(raw) ~= "string" then return nil end
+    local trimmed = raw:match("^%s*(.-)%s*$")
+    local lower = trimmed:lower()
+    if lower == "preferred" or lower == "highres" or lower == "highrr" or lower == "auto" then
+        return trimmed
+    end
+    local stripped = trimmed:gsub("[Hh][Zz]$", "")
+    local w, h, rr = stripped:match("^(%d+)x(%d+)@(%d+%.%d+)$")
+    if not w then
+        w, h, rr = stripped:match("^(%d+)x(%d+)@(%d+)$")
+    end
+    if not w then return nil end
+    local rate = tonumber(rr)
+    if not rate or rate <= 0 then return nil end
+    return string.format("%sx%s@%.2f", w, h, rate)
+end
+
+local function apply_saved_displays()
+    local text = read_file(Paths.config("lerp/displays.json"))
+    if not text or text == "" then return end
+    local data = parse_json(text)
+    if type(data) ~= "table" or type(data.modes) ~= "table" then return end
+    local geometries = type(data.geometry) == "table" and data.geometry or {}
+    local outputs = {}
+    for output in pairs(data.modes) do
+        if type(output) == "string" and output ~= "" then
+            outputs[#outputs + 1] = output
+        end
+    end
+    table.sort(outputs)
+    for _, output in ipairs(outputs) do
+        local mode = normalize_display_mode(data.modes[output])
+        if mode then
+            local g = type(geometries[output]) == "table" and geometries[output] or {}
+            local pos = type(g.pos) == "string" and g.pos:match("^%s*(.-)%s*$") or ""
+            if pos ~= "auto" and not pos:match("^%-?%d+x%-?%d+$") then
+                pos = "auto"
+            end
+            local scale = type(g.scale) == "number" and g.scale == g.scale and g.scale > 0 and g.scale < math.huge and g.scale or 1
+            pcall(hl.monitor, { output = output, mode = mode, position = pos, scale = scale })
+        end
+    end
+end
+
+pcall(apply_saved_displays)
+
 -- >>> Lerp user block >>>
 -- Runs last and survives installer updates. Keep machine overrides here or in conf.d/99-local.lua.
 -- hl.monitor({ output = "desc:Vendor Model Serial", mode = "2560x1440@144", position = "0x0", scale = 1 })
