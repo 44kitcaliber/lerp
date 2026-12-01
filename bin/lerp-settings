@@ -13,6 +13,24 @@ warn() {
     printf '%s\n' "lerp-settings: warning: $1" >&2
 }
 
+# Fast path: talk to a running instance in one IPC call without cold-start checks.
+try_ipc() {
+    if [ "$mode" = "toggle" ]; then
+        qs -c LerpSettings ipc call settingsapp toggle >/dev/null 2>&1
+    elif [ -n "$pane" ]; then
+        qs -c LerpSettings ipc call settingsapp pane "$pane" >/dev/null 2>&1
+    else
+        qs -c LerpSettings ipc call settingsapp open >/dev/null 2>&1
+    fi
+}
+
+if ! command -v pgrep >/dev/null 2>&1 \
+   || pgrep -u "$(id -u)" -f '(^|/)(qs|quickshell)( .*)? (-c|--config) LerpSettings( |$)' >/dev/null 2>&1; then
+    if try_ipc; then
+        exit 0
+    fi
+fi
+
 # Keep in sync with `//@ pragma AppId` in LerpSettings/shell.qml and the desktop entry.
 APP_ID="org.lerp.Settings"
 DESKTOP_ID="$APP_ID.desktop"
@@ -52,12 +70,19 @@ IFS=$old_ifs
 if [ -z "$entry" ]; then
     warn "$DESKTOP_ID is not installed; the desktop portal cannot resolve $APP_ID"
 else
-    wmclass=$(sed -n 's/^StartupWMClass=//p' "$entry" | head -n 1)
+    wmclass=""
+    exec_line=""
+    while IFS= read -r line; do
+        case "$line" in
+            StartupWMClass=*) [ -n "$wmclass" ] || wmclass=${line#StartupWMClass=} ;;
+            Exec=*) [ -n "$exec_line" ] || exec_line=${line#Exec=} ;;
+        esac
+        [ -n "$wmclass" ] && [ -n "$exec_line" ] && break
+    done <"$entry"
     if [ -n "$wmclass" ] && [ "$wmclass" != "$APP_ID" ]; then
         warn "$entry sets StartupWMClass=$wmclass, expected $APP_ID"
     fi
     # xdg-desktop-portal resolves Exec with a minimal PATH (no $XDG_BIN_HOME).
-    exec_line=$(sed -n 's/^Exec=//p' "$entry" | head -n 1)
     exec_prog=${exec_line%% *}
     if [ -n "$exec_prog" ] \
        && ! PATH=/usr/local/bin:/usr/bin command -v "$exec_prog" >/dev/null 2>&1; then
@@ -72,23 +97,15 @@ LERP_SETTINGS_READ_ONLY=1
 export LERP_SETTINGS_READ_ONLY
 
 # Adopt the live Hyprland socket if launched from a stale environment.
-if command -v hyprctl >/dev/null 2>&1 && ! hyprctl version >/dev/null 2>&1; then
-    if _sig=$(lerp_find_hypr_sig); then
+_rt=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] \
+   || [ ! -S "$_rt/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock" ]; then
+    if _sig=$(lerp_find_hypr_sig "$_rt"); then
         HYPRLAND_INSTANCE_SIGNATURE="$_sig"
         export HYPRLAND_INSTANCE_SIGNATURE
     fi
 fi
 
-if qs -c LerpSettings ipc show >/dev/null 2>&1; then
-    if [ "$mode" = "toggle" ]; then
-        qs -c LerpSettings ipc call settingsapp toggle >/dev/null
-    elif [ -n "$pane" ]; then
-        qs -c LerpSettings ipc call settingsapp pane "$pane" >/dev/null
-    else
-        qs -c LerpSettings ipc call settingsapp open >/dev/null
-    fi
-    exit 0
-fi
 if [ -n "$pane" ]; then
     LERP_SETTINGS_PANE="$pane" exec qs -c LerpSettings
 fi
