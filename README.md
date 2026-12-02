@@ -4,6 +4,16 @@ A Wayland desktop built on **Hyprland** (`hyprlerp`) and **Quickshell**.
 
 Menu bar, Dock, Control Center, Spotlight, notifications, desktop icons, a standalone Settings app, an isolated lock screen (`LerpLock`), compositor-side title bars and genie minimize (`hyprdecor`), and compositor Liquid Glass (`hyprlerp`).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/desktop-mac-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/desktop-mac-light.webp">
+  <img alt="Lerp desktop (mac shell variant)" src="docs/assets/desktop-mac-dark.webp">
+</picture>
+
+<p align="center">
+  <sub>Shown: the <a href="https://github.com/thelerp/mac"><code>mac</code></a> shell variant — <a href="docs/assets/desktop-mac-dark.webp">Dark</a> · <a href="docs/assets/desktop-mac-light.webp">Light</a></sub>
+</p>
+
 ## Install
 
 On Arch Linux (and Arch-based distros), run the interactive installer:
