@@ -67,18 +67,19 @@ Verify the installer mapping with `./install.sh --dry-run --skip-deps | grep -i 
 
 ## Lerp Greeter (`greetd`, recommended)
 
-Lerp's native Wayland display manager lives in the sibling [`greeter`](https://github.com/thelerp/greeter)
-repository (`../greeter`): `greetd` launches a locked-down Hyprland greeter session running a
-self-contained Quickshell frontend (`Quickshell.Services.Greetd`).
+Lerp's native Wayland display manager splits cleanly into a presentation-agnostic backend in the
+sibling [`greeter`](https://github.com/thelerp/greeter) repository (`../greeter`, providing the
+`LerpGreeterBackend` QML module) and swappable visual frontends (currently the macOS look in
+`../mac/config/quickshell/LerpGreeter`).
 
 Preview inside your current desktop without touching `/etc/greetd`:
 
 ```sh
-cd ../greeter
-LERP_GREETER_DEBUG=1 LERP_GREETER_PREVIEW=1 qs -p ./qml
+QML_IMPORT_PATH=../greeter/qml LERP_GREETER_DEBUG=1 LERP_GREETER_PREVIEW=1 \
+  qs -p ../mac/config/quickshell/LerpGreeter
 ```
 
-Install system-wide (opt-in root step; backs up `/etc/greetd/config.toml`):
+Install system-wide (opt-in root step; backs up `/etc/greetd/config.toml`, auto-selects `../mac/config/quickshell/LerpGreeter` or accepts `--theme DIR`):
 
 ```sh
 cd ../greeter
