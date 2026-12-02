@@ -2,4 +2,4 @@
 upstream_tag=v0.57.2
 upstream_commit=11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947
 fork_branch=hyprlerp
-fork_commit=d39a0922b3a092ce97e0b5514a101668c86fe306
+fork_commit=63fd1674c65bef06266d3e61a028990ce1cf22fa

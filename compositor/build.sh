@@ -32,7 +32,7 @@ fi
 if [ "$test" = 1 ]; then
     # Debug turns on BUILD_TESTING upstream: hyprtester, gtests, coverage.
     # Its own build directory, never installed.
-    cmake -S "$src" -B "$src/build-lerp-test" -G Ninja -DCMAKE_BUILD_TYPE=Debug
+    cmake -S "$src" -B "$src/build-lerp-test" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNO_HYPRPM=ON -DNO_UWSM=ON
     cmake --build "$src/build-lerp-test" -j"$(nproc)"
     echo "test build ready in $src/build-lerp-test"
     exit 0
@@ -42,7 +42,9 @@ cxx_flags=${HYPRLERP_CXX_FLAGS:--march=native}
 cmake -S "$src" -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_FLAGS="$cxx_flags" \
-    -DCMAKE_INSTALL_PREFIX="$prefix"
+    -DCMAKE_INSTALL_PREFIX="$prefix" \
+    -DNO_HYPRPM=ON \
+    -DNO_UWSM=ON
 cmake --build "$build" -j"$(nproc)"
 
 # The running session executes from $prefix, so never write into it: install
@@ -51,6 +53,8 @@ cmake --build "$build" -j"$(nproc)"
 stage="$prefix.new"
 rm -rf -- "$stage"
 cmake --install "$build" --prefix "$stage" >/dev/null
+# Drop upstream anime fallback wallpapers (~47 MB); keep lockdead*.png security fallbacks.
+rm -f -- "$stage/share/hypr"/wall*.png
 # Paths baked into installed files (pkg-config) must name the real prefix.
 find "$stage" -name '*.pc' -exec sed -i "s#$stage#$prefix#g" {} +
 if [ -d "$prefix" ]; then

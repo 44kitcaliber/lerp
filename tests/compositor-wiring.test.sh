@@ -25,7 +25,7 @@ lock="$root/compositor/hyprlerp.lock"
     [ "$upstream_tag" = "v0.57.2" ] || fail "unexpected upstream_tag: $upstream_tag"
     [ "$upstream_commit" = "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947" ] || fail "unexpected upstream_commit: $upstream_commit"
     [ "$fork_branch" = "hyprlerp" ] || fail "unexpected fork_branch: $fork_branch"
-    [ "$fork_commit" = "d39a0922b3a092ce97e0b5514a101668c86fe306" ] || fail "unexpected fork_commit: $fork_commit"
+    [ "$fork_commit" = "63fd1674c65bef06266d3e61a028990ce1cf22fa" ] || fail "unexpected fork_commit: $fork_commit"
 )
 
 # 2. Syntax check all compositor shell scripts.
@@ -60,7 +60,7 @@ XDG_DATA_HOME="$tmp/data" HYPRLERP_PREFIX="$prefix" PKG_CONFIG_PATH="/existing/p
 grep -qx 'LERP_COMPOSITOR=hyprlerp' "$out" || fail "LERP_COMPOSITOR not exported as hyprlerp"
 grep -q "^PATH=$prefix/bin:" "$out" || fail "PATH does not start with $prefix/bin:"
 grep -qx "PKG_CONFIG_PATH=$prefix/share/pkgconfig:/existing/pc" "$out" || fail "PKG_CONFIG_PATH not prefixed properly"
-grep -qx "ARGS=--path $prefix/bin/Hyprland --extra-arg" "$out" || fail "start-hyprland args mismatch"
+grep -qx "ARGS=--no-nixgl --path $prefix/bin/Hyprland --extra-arg" "$out" || fail "start-hyprland args mismatch"
 
 # 4. Regression list covers global-shortcut and Liquid layer tests and has no duplicates.
 regress="$root/compositor/test/regress.txt"

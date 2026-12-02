@@ -28,4 +28,4 @@ export LERP_COMPOSITOR=hyprlerp
 export PATH="$prefix/bin:$PATH"
 export PKG_CONFIG_PATH="$prefix/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
-exec "$prefix/bin/start-hyprland" --path "$prefix/bin/Hyprland" "$@"
+exec "$prefix/bin/start-hyprland" --no-nixgl --path "$prefix/bin/Hyprland" "$@"

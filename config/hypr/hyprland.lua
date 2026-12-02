@@ -67,10 +67,19 @@ hl.bind("SUPER + SHIFT + B", hl.dsp.global("lerp:bar-toggle"))
 hl.config({
     cursor = {
         no_warps = true,
-        no_hardware_cursors = true,
+        no_hardware_cursors = 2, -- auto (enables direct scanout; falls back on NVIDIA mGPU/VRR)
     },
     misc = {
         focus_on_activate = true,
+        disable_hyprland_logo = true,
+        disable_splash_rendering = true,
+        force_default_wallpaper = 0,
+        disable_hyprland_guiutils_check = true,
+        enable_anr_dialog = false,
+    },
+    ecosystem = {
+        no_update_news = true,
+        no_donation_nag = true,
     },
 })
 
@@ -84,7 +93,11 @@ if liquid then
     if hl.get_config("decoration.lerp_liquid.splay") ~= nil then
         liquid_cfg.splay = 0.55
     end
-    hl.config({ decoration = { lerp_liquid = liquid_cfg } })
+    hl.config({
+        decoration = { lerp_liquid = liquid_cfg },
+        -- Safe on hyprlerp: dead-locker recovery only (live locks cannot be hijacked).
+        misc = { allow_session_lock_restore = true },
+    })
 end
 
 local function glassLayerRule(rule)
