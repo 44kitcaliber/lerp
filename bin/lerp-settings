@@ -2,6 +2,17 @@
 # Launch, raise, or toggle the standalone LerpSettings app.
 set -eu
 
+_bin_home=${XDG_BIN_HOME:-${HOME:-}/.local/bin}
+if [ -n "${HOME:-}" ]; then
+    case ":${PATH:-}:" in
+        *":$_bin_home:"*) ;;
+        *) PATH="$_bin_home:${PATH:-/usr/local/bin:/usr/bin:/bin}"; export PATH ;;
+    esac
+fi
+
+QSG_DISTANCEFIELD_ANTIALIASING=${QSG_DISTANCEFIELD_ANTIALIASING:-gray}
+export QSG_DISTANCEFIELD_ANTIALIASING
+
 pane=""
 mode="open"
 case "${1:-}" in

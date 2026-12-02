@@ -11,6 +11,11 @@ bin_home=${XDG_BIN_HOME:-$home/.local/bin}
 PATH="$bin_home:/usr/local/bin:/usr/bin:/bin:$PATH"
 export PATH
 
+# Avoid RGB LCD subpixel text blending on transparent Liquid Glass surfaces,
+# which creates color fringes and breaks hyprlerp's shape_color SDF mask.
+QSG_DISTANCEFIELD_ANTIALIASING=${QSG_DISTANCEFIELD_ANTIALIASING:-gray}
+export QSG_DISTANCEFIELD_ANTIALIASING
+
 uid=$(id -u)
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$uid}
 
@@ -196,9 +201,9 @@ apply_fallbacks() {
     fi
 }
 
-# Runs in a detached subshell: keeps the fallbacks if the shell survives 10 s.
+# Runs in a detached subshell: keeps the fallbacks if the shell survives 30 s.
 remember_fallbacks() {
-    sleep 10
+    sleep 30
     kill -0 "$1" 2>/dev/null || return 0
     printf '%s\n' $2 >"$auto_env"
     log "remembered: $2"
@@ -214,30 +219,46 @@ give_up() {
     exit 1
 }
 
+cleanup_child() {
+    if [ "${in_own_pgrp:-0}" = 1 ] && [ -n "${child:-}" ]; then
+        kill -TERM -- -"$child" 2>/dev/null || true
+    fi
+}
+
 supervise() {
+    trap 'cleanup_child; exit 0' TERM INT HUP
     while :; do
         apply_fallbacks
         log "starting qs -c $config_name (attempt $((quick + 1)))${fallback:+, fallback settings: $fallback}"
         started_at=$(date +%s)
-        qs -c "$config_name" >>"$log_file" 2>&1 &
-        child=$!
+        if command -v setsid >/dev/null 2>&1; then
+            setsid qs -c "$config_name" >>"$log_file" 2>&1 &
+            child=$!
+            in_own_pgrp=1
+        else
+            qs -c "$config_name" >>"$log_file" 2>&1 &
+            child=$!
+            in_own_pgrp=0
+        fi
         if [ -n "$remember" ] && [ ! -s "$auto_env" ]; then
             remember_fallbacks "$child" "$remember" </dev/null >/dev/null 2>&1 &
         fi
         wait "$child"
         status=$?
+        cleanup_child
+        child=""
         case $status in
             0|130|143) exit 0 ;;
         esac
         elapsed=$(($(date +%s) - started_at))
         log "qs exited with code $status after $elapsed s"
-        if [ "$elapsed" -lt 5 ]; then
+        if [ "$elapsed" -lt 30 ]; then
             quick=$((quick + 1))
         else
             quick=0
         fi
-        [ "$quick" -ge 6 ] && give_up
-        sleep 1
+        [ "$quick" -ge 5 ] && give_up
+        sleep "$((quick > 0 ? quick * 2 : 1))"
     done
 }
 

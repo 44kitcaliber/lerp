@@ -2,6 +2,14 @@
 # Unified declarative CLI for the Lerp desktop.
 set -eu
 
+_bin_home=${XDG_BIN_HOME:-${HOME:-}/.local/bin}
+if [ -n "${HOME:-}" ]; then
+    case ":${PATH:-}:" in
+        *":$_bin_home:"*) ;;
+        *) PATH="$_bin_home:${PATH:-/usr/local/bin:/usr/bin:/bin}"; export PATH ;;
+    esac
+fi
+
 SELF=$0
 if command -v readlink >/dev/null 2>&1; then
     _resolved=$(readlink -f -- "$SELF" 2>/dev/null || true)

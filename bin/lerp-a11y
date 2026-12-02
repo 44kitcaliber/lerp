@@ -2,6 +2,14 @@
 # Accessibility helpers via the running Lerp shell's config IPC (never writes config.json directly).
 set -eu
 
+_bin_home=${XDG_BIN_HOME:-${HOME:-}/.local/bin}
+if [ -n "${HOME:-}" ]; then
+    case ":${PATH:-}:" in
+        *":$_bin_home:"*) ;;
+        *) PATH="$_bin_home:${PATH:-/usr/local/bin:/usr/bin:/bin}"; export PATH ;;
+    esac
+fi
+
 NAME="${LERP_NAME:-Lerp}"
 
 die() {

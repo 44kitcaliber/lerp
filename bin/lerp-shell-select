@@ -3,6 +3,12 @@
 # $XDG_CONFIG_HOME/quickshell/Lerp and $XDG_DATA_HOME/lerp/qml/UI symlinks.
 set -eu
 
+_bin_home=${XDG_BIN_HOME:-${HOME:?HOME is not set}/.local/bin}
+case ":${PATH:-}:" in
+    *":$_bin_home:"*) ;;
+    *) PATH="$_bin_home:${PATH:-/usr/local/bin:/usr/bin:/bin}"; export PATH ;;
+esac
+
 config_home=${XDG_CONFIG_HOME:-${HOME:?HOME is not set}/.config}
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
 qs_dir=$config_home/quickshell

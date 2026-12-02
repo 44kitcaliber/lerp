@@ -25,7 +25,12 @@ fi
 export LERP_COMPOSITOR=hyprlerp
 # hyprctl and hyprpm from the same build; pkg-config finds its headers, so the
 # window plugin is built against this compositor (hyprdecor/build.sh).
-export PATH="$prefix/bin:$PATH"
+# Include $XDG_BIN_HOME so user-installed binaries (qs, lerp-*) are on PATH.
+bin_home=${XDG_BIN_HOME:-$HOME/.local/bin}
+case ":${PATH:-}:" in
+    *":$bin_home:"*) export PATH="$prefix/bin:$PATH" ;;
+    *) export PATH="$prefix/bin:$bin_home:$PATH" ;;
+esac
 export PKG_CONFIG_PATH="$prefix/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
 exec "$prefix/bin/start-hyprland" --no-nixgl --path "$prefix/bin/Hyprland" "$@"

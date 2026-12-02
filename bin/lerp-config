@@ -2,6 +2,14 @@
 # Read and write the Lerp configuration store through the running shell's IPC.
 set -eu
 
+_bin_home=${XDG_BIN_HOME:-${HOME:-}/.local/bin}
+if [ -n "${HOME:-}" ]; then
+    case ":${PATH:-}:" in
+        *":$_bin_home:"*) ;;
+        *) PATH="$_bin_home:${PATH:-/usr/local/bin:/usr/bin:/bin}"; export PATH ;;
+    esac
+fi
+
 die() {
     printf '%s\n' "lerp-config: $1" >&2
     exit "${2:-1}"
