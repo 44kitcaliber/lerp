@@ -8,7 +8,7 @@ XDG_DATA_HOME=${XDG_DATA_HOME:-"$HOME/.local/share"}
 
 pdir="$XDG_DATA_HOME/lerp/portals"
 mkdir -p "$pdir"
-for f in /usr/share/xdg-desktop-portal/portals/*.portal; do
+for f in /usr/share/xdg-desktop-portal/portals/*.portal /opt/lerp/current/share/xdg-desktop-portal/portals/*.portal; do
     [ -f "$f" ] && ln -sf "$f" "$pdir/$(basename "$f")"
 done
 

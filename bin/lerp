@@ -974,7 +974,10 @@ cmd_doctor() {
     for portal in xdg-desktop-portal xdg-desktop-portal-hyprland lerp-portal-globalshortcuts; do
         if command -v pgrep >/dev/null 2>&1 && pgrep -f "$portal" >/dev/null 2>&1; then
             printf '  %-28s running\n' "$portal:"
-        elif command -v "$portal" >/dev/null 2>&1 || [ -x "/usr/lib/$portal" ]; then
+        elif command -v "$portal" >/dev/null 2>&1 \
+            || [ -x "/usr/lib/$portal" ] \
+            || [ -x "/usr/libexec/$portal" ] \
+            || [ -x "/opt/lerp/current/libexec/$portal" ]; then
             printf '  %-28s installed (not running)\n' "$portal:"
         else
             printf '  %-28s not found\n' "$portal:"

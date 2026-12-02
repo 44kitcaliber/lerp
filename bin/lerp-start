@@ -8,7 +8,7 @@ data_home=${XDG_DATA_HOME:-$home/.local/share}
 cache_home=${XDG_CACHE_HOME:-$home/.cache}
 bin_home=${XDG_BIN_HOME:-$home/.local/bin}
 
-PATH="$bin_home:/usr/local/bin:/usr/bin:/bin:$PATH"
+PATH="/opt/lerp/current/bin:$bin_home:/usr/local/bin:/usr/bin:/bin:$PATH"
 export PATH
 
 # Avoid RGB LCD subpixel text blending on transparent Liquid Glass surfaces,
@@ -114,6 +114,12 @@ setup_qml_path() {
         *":$qml_root:"*) ;;
         *) QML_IMPORT_PATH="$qml_root${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" ;;
     esac
+    if [ -d "/opt/lerp/current/qml" ]; then
+        case ":${QML_IMPORT_PATH:-}:" in
+            *":/opt/lerp/current/qml:"*) ;;
+            *) QML_IMPORT_PATH="${QML_IMPORT_PATH}:/opt/lerp/current/qml" ;;
+        esac
+    fi
     export QML_IMPORT_PATH
 }
 
@@ -129,7 +135,9 @@ link_ui() {
 }
 
 check_settings_core() {
-    [ -f "$qml_root/SettingsCore/qmldir" ] && return 0
+    if [ -f "$qml_root/SettingsCore/qmldir" ] || [ -f "/opt/lerp/current/qml/SettingsCore/qmldir" ]; then
+        return 0
+    fi
     printf 'lerp-start: SettingsCore QML module missing in %s/SettingsCore\n' "$qml_root" >&2
     printf 'lerp-start: run ./install.sh (or settings-core/build.sh --prefix "%s")\n' "$qml_root" >&2
     log "SettingsCore QML module missing in $qml_root/SettingsCore"
@@ -155,7 +163,7 @@ set_icon_theme() {
         export QS_ICON_THEME="$theme"
         return 0
     fi
-    for candidate in Papirus-Dark Papirus WhiteSur-dark WhiteSur Tela Adwaita breeze Numix; do
+    for candidate in MacOS-Like-Dark MacOS-Like-Light Papirus-Dark Papirus WhiteSur-dark WhiteSur Tela Adwaita breeze Numix; do
         if icon_theme_installed "$candidate"; then
             export QS_ICON_THEME="$candidate"
             return 0

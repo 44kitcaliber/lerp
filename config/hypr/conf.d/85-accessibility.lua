@@ -2,7 +2,8 @@
 
 local home = os.getenv("HOME") or ""
 local config_home = os.getenv("XDG_CONFIG_HOME") or (home .. "/.config")
-local Paths = dofile(config_home .. "/hypr/lerp-paths.lua")
+local hypr_dir = os.getenv("LERP_HYPR_CONFIG_DIR") or (config_home .. "/hypr")
+local Paths = dofile(hypr_dir .. "/lerp-paths.lua")
 
 local state = {}
 local f = io.open(Paths.state("lerp/a11y.env"), "r")

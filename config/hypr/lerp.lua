@@ -8,7 +8,8 @@ local home = os.getenv("HOME") or ""
 local config_home = os.getenv("XDG_CONFIG_HOME") or (home .. "/.config")
 local state_home = os.getenv("XDG_STATE_HOME") or (home .. "/.local/state")
 
-local Paths = dofile(config_home .. "/hypr/lerp-paths.lua")
+local hypr_dir = os.getenv("LERP_HYPR_CONFIG_DIR") or (config_home .. "/hypr")
+local Paths = dofile(hypr_dir .. "/lerp-paths.lua")
 assert(type(Paths) == "table"
     and type(Paths.config) == "function"
     and type(Paths.bin) == "function",

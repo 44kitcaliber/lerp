@@ -2,9 +2,10 @@
 
 local home = os.getenv("HOME") or ""
 local config_home = os.getenv("XDG_CONFIG_HOME") or (home .. "/.config")
-local Paths = dofile(config_home .. "/hypr/lerp-paths.lua")
+local hypr_dir = os.getenv("LERP_HYPR_CONFIG_DIR") or (config_home .. "/hypr")
+local Paths = dofile(hypr_dir .. "/lerp-paths.lua")
 
-require(Paths.config("hypr/conf.d/*.lua"))
+require(hypr_dir .. "/conf.d/*.lua")
 
 local function read_file(path)
     local file = io.open(path, "r")
@@ -40,12 +41,20 @@ local windows_disabled = os.getenv("HYPRDECOR_DISABLE") == "1"
 
 if not windows_disabled and version_at_least(hl.version(), "0.57.0") then
     hl.on("hyprland.start", function()
-        hl.exec_cmd("systemd-cat -t hyprdecor '"
-            .. Paths.bin("build-hyprdecor") .. "' --if-stale")
+        local runtime_dir = os.getenv("LERP_RUNTIME_DIR") or "/opt/lerp/current"
+        local prebuilt = runtime_dir .. "/lib/hyprdecor/hyprdecor.so"
+        local f = io.open(prebuilt, "r")
+        if f then
+            f:close()
+            hl.exec_cmd("hyprctl plugin load '" .. prebuilt:gsub("'", "'\\''")
+                .. "' && sh '" .. Paths.bin("hyprdecor-apply"):gsub("'", "'\\''") .. "'")
+        else
+            hl.exec_cmd("sh '" .. Paths.bin("build-hyprdecor"):gsub("'", "'\\''") .. "' --if-stale")
+        end
     end)
 end
 
-require(Paths.config("hypr/lerp.lua"))
+require(hypr_dir .. "/lerp.lua")
 
 -- Keep units and formats en_US without touching LANG or message catalogues.
 for _, name in ipairs({
