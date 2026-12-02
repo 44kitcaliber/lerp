@@ -102,21 +102,25 @@ end
 
 local function glassLayerRule(rule)
     if liquid then rule.liquid = true end
-    hl.layer_rule(rule)
+    local ok = pcall(hl.layer_rule, rule)
+    if not ok and rule.blur_input_region then
+        rule.blur_input_region = nil
+        hl.layer_rule(rule)
+    end
 end
 
 glassLayerRule({ name = "lerp-dock", match = { namespace = "lerp-dock" }, blur = true, ignore_alpha = 0.21, no_anim = true })
-glassLayerRule({ name = "lerp-spotlight", match = { namespace = "lerp-spotlight" }, blur = true, ignore_alpha = 0.09, no_anim = true })
-glassLayerRule({ name = "lerp-bar", match = { namespace = "lerp-bar" }, blur = true, ignore_alpha = 0.06, no_anim = true })
+glassLayerRule({ name = "lerp-spotlight", match = { namespace = "lerp-spotlight" }, blur = true, ignore_alpha = 0.09, blur_input_region = true, no_anim = true })
+glassLayerRule({ name = "lerp-bar", match = { namespace = "lerp-bar" }, blur = true, ignore_alpha = 0.06, blur_input_region = true, no_anim = true })
 glassLayerRule({ name = "lerp-osd", match = { namespace = "lerp-osd" }, blur = true, ignore_alpha = 0.05, no_anim = true })
-glassLayerRule({ name = "lerp-switcher", match = { namespace = "lerp-switcher" }, blur = true, ignore_alpha = 0.12, no_anim = true })
-glassLayerRule({ name = "lerp-wallpaper", match = { namespace = "lerp-wallpaper" }, blur = true, ignore_alpha = 0.10, no_anim = true })
+glassLayerRule({ name = "lerp-switcher", match = { namespace = "lerp-switcher" }, blur = true, ignore_alpha = 0.12, blur_input_region = true, no_anim = true })
+glassLayerRule({ name = "lerp-wallpaper", match = { namespace = "lerp-wallpaper" }, blur = true, ignore_alpha = 0.10, blur_input_region = true, no_anim = true })
 glassLayerRule({ name = "lerp-polkit", match = { namespace = "lerp-polkit" }, blur = true, ignore_alpha = 0.06, no_anim = true })
 glassLayerRule({ name = "lerp-globalshortcuts", match = { namespace = "lerp-globalshortcuts" }, blur = true, ignore_alpha = 0.06, no_anim = true })
 glassLayerRule({ name = "lerp-plugins", match = { namespace = "^lerp-plugin-(menu|overlay)-" }, blur = true, ignore_alpha = 0.06, no_anim = true })
 hl.layer_rule({ name = "lerp-desktop", match = { namespace = "lerp-desktop" }, blur = true, ignore_alpha = 0.21, no_anim = true })
 
-for _, name in ipairs({ "lerp-bar-bg", "lerp-screenshot", "lerp-dialog", "selection", "hyprpicker" }) do
+for _, name in ipairs({ "lerp-bar-bg", "lerp-bar-dismiss", "lerp-spotlight-dismiss", "lerp-switcher-dismiss", "lerp-wallpaper-dismiss", "lerp-screenshot", "lerp-dialog", "selection", "hyprpicker" }) do
     hl.layer_rule({ name = name, match = { namespace = name }, no_anim = true })
 end
 
