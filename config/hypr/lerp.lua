@@ -40,10 +40,11 @@ end
 
 hl.on("hyprland.start", function()
     autostart("scale-fix", "sh " .. quote(Paths.bin("lerp-scale-fix")))
-    autostart("wallpaper-daemon", "awww-daemon")
+    -- Long-lived daemons run directly so autostart's output-capture shell does not linger.
+    hl.exec_cmd("awww-daemon")
     autostart("fcitx5", "command -v fcitx5 >/dev/null 2>&1 || exit 0; fcitx5 -d >/dev/null 2>&1")
     autostart("sleep-lock-hook", "sh " .. quote(Paths.config("quickshell/LerpLock/enable-sleep-lock.sh")))
-    autostart("lerp-start", "sh " .. quote(Paths.bin("lerp-start")))
+    hl.exec_cmd("sh " .. quote(Paths.bin("lerp-start")))
 end)
 
 -- Shell shortcuts; the shell registers these names after it starts.

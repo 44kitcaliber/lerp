@@ -16,6 +16,10 @@ export PATH
 QSG_DISTANCEFIELD_ANTIALIASING=${QSG_DISTANCEFIELD_ANTIALIASING:-gray}
 export QSG_DISTANCEFIELD_ANTIALIASING
 
+# Keep jemalloc to 2 arenas with fast dirty-page decay to lower Quickshell RSS.
+MALLOC_CONF=${MALLOC_CONF:-narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:1000}
+export MALLOC_CONF
+
 uid=$(id -u)
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$uid}
 
