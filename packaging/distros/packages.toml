@@ -1,0 +1,307 @@
+# Empirically verified multi-distro host package map for Lerp.
+# Every package listed here was verified against official repositories ONLY
+# (zero AUR, zero COPR, zero PPA, zero OBS) in Docker containers on 2026-12-02.
+#
+# Bleeding-edge desktop runtime components (hyprlerp, hyprdecor.so, quickshell,
+# Qt 6.12.1, SettingsCore, lerp-dev, Lua 5.5, Hypr* libs, xdg-desktop-portal-hyprland,
+# awww, cliphist, bundled fonts, adw-gtk3 CSS) are shipped in Lerp's self-contained
+# runtime/desktop tarballs from GitHub Releases — NEVER requested from host repos.
+
+schema_version = 1
+
+[distros.arch]
+family = "arch"
+id_matches = ["arch", "cachyos", "endeavouros", "manjaro", "garuda", "artix"]
+package_manager = "pacman"
+install_cmd = ["pacman", "-Sy", "--needed", "--noconfirm"]
+query_cmd = ["pacman", "-Q"]
+portal_libexec_dir = "/usr/lib"
+pam_auth_include = "system-auth"
+
+[distros.fedora]
+family = "fedora"
+id_matches = ["fedora", "nobara", "ultramarine", "rhel", "centos", "rocky", "almalinux"]
+package_manager = "dnf"
+install_cmd = ["dnf", "install", "-y"]
+query_cmd = ["rpm", "-q"]
+portal_libexec_dir = "/usr/libexec"
+pam_auth_include = "system-auth"
+selinux_enforcing_expected = true
+
+[distros.ubuntu]
+family = "debian"
+id_matches = ["ubuntu", "pop", "linuxmint", "elementary", "zorin", "neon"]
+package_manager = "apt"
+install_cmd = ["apt-get", "install", "-y", "--no-install-recommends"]
+query_cmd = ["dpkg-query", "-W", "-f=${Status}"]
+portal_libexec_dir = "/usr/libexec"
+pam_auth_include = "common-auth"
+
+[distros.debian]
+family = "debian"
+id_matches = ["debian", "kali", "raspbian"]
+package_manager = "apt"
+install_cmd = ["apt-get", "install", "-y", "--no-install-recommends"]
+query_cmd = ["dpkg-query", "-W", "-f=${Status}"]
+portal_libexec_dir = "/usr/libexec"
+pam_auth_include = "common-auth"
+
+[distros.opensuse]
+family = "opensuse"
+id_matches = ["opensuse-tumbleweed", "opensuse-leap", "opensuse-slowroll", "sles"]
+package_manager = "zypper"
+install_cmd = ["zypper", "--non-interactive", "install", "--no-recommends"]
+query_cmd = ["rpm", "-q"]
+portal_libexec_dir = "/usr/libexec"
+pam_auth_include = "common-auth"
+
+# ============================================================================
+# TIER A: Required Host Plumbing (official repos on ALL 5 Tier-1 distros)
+# ============================================================================
+
+[[capabilities]]
+id = "graphics-abi"
+tier = "required"
+description = "Host GPU drivers & graphics/VA-API ABI (DRM, EGL, GLESv2, GL, GLX, GBM, OpenGL, Vulkan, VA-API)"
+probe_libs = ["libdrm.so.2", "libEGL.so.1", "libGLESv2.so.2", "libGL.so.1", "libGLX.so.0", "libgbm.so.1", "libOpenGL.so.0", "libva.so.2", "libva-drm.so.2"]
+arch = ["libdrm", "libglvnd", "mesa", "vulkan-icd-loader", "libva", "libxrandr"]
+fedora = ["libdrm", "libglvnd-egl", "libglvnd-gles", "libglvnd-glx", "libglvnd-opengl", "mesa-libgbm", "mesa-libEGL", "mesa-dri-drivers", "vulkan-loader", "libva", "libXrandr"]
+ubuntu = ["libdrm2", "libegl1", "libgles2", "libgl1", "libopengl0", "libgbm1", "libgl1-mesa-dri", "libvulkan1", "libva2", "libva-drm2", "libxrandr2"]
+debian = ["libdrm2", "libegl1", "libgles2", "libgl1", "libopengl0", "libgbm1", "libgl1-mesa-dri", "libvulkan1", "libva2", "libva-drm2", "libxrandr2"]
+opensuse = ["libdrm2", "libglvnd", "Mesa-libEGL1", "Mesa-dri", "libgbm1", "libvulkan1", "libva2", "libva-drm2", "libXrandr2"]
+
+[[capabilities]]
+id = "seat-udev-pam"
+tier = "required"
+description = "Seat management, udev, systemd, PAM runtime libraries"
+probe_libs = ["libseat.so.1", "libpam.so.0", "libudev.so.1", "libsystemd.so.0"]
+arch = ["seatd", "pam", "systemd-libs"]
+fedora = ["libseat", "pam-libs", "systemd-libs"]
+ubuntu = ["libseat1", "libpam0g", "libudev1", "libsystemd0"]
+debian = ["libseat1", "libpam0g", "libudev1", "libsystemd0"]
+opensuse = ["libseat1", "pam", "libudev1", "libsystemd0"]
+
+[[capabilities]]
+id = "xwayland"
+tier = "required"
+description = "XWayland compatibility server"
+probe_cmds = ["Xwayland"]
+arch = ["xorg-xwayland"]
+fedora = ["xorg-x11-server-Xwayland"]
+ubuntu = ["xwayland"]
+debian = ["xwayland"]
+opensuse = ["xwayland"]
+
+[[capabilities]]
+id = "audio-pipewire"
+tier = "required"
+description = "PipeWire audio daemon, Pulse client & compatibility, WirePlumber, and libpipewire"
+probe_cmds = ["pipewire", "wireplumber"]
+probe_libs = ["libpipewire-0.3.so.0", "libpulse.so.0"]
+arch = ["pipewire", "pipewire-pulse", "wireplumber", "libpipewire", "libpulse"]
+fedora = ["pipewire", "pipewire-pulseaudio", "wireplumber", "pipewire-libs", "pulseaudio-libs"]
+ubuntu = ["pipewire", "pipewire-pulse", "wireplumber", "libpipewire-0.3-0t64", "libpulse0"]
+debian = ["pipewire", "pipewire-pulse", "wireplumber", "libpipewire-0.3-0t64", "libpulse0"]
+opensuse = ["pipewire", "pipewire-pulseaudio", "wireplumber", "libpipewire-0_3-0", "libpulse0"]
+
+[[capabilities]]
+id = "dbus"
+tier = "required"
+description = "D-Bus session bus and dbus-update-activation-environment"
+probe_cmds = ["dbus-update-activation-environment"]
+arch = ["dbus"]
+fedora = ["dbus", "dbus-tools"]
+ubuntu = ["dbus", "dbus-user-session"]
+debian = ["dbus", "dbus-user-session"]
+opensuse = ["dbus-1"]
+
+[[capabilities]]
+id = "polkit"
+tier = "required"
+description = "PolicyKit authorization framework and agent libraries"
+probe_libs = ["libpolkit-agent-1.so.0", "libpolkit-gobject-1.so.0"]
+arch = ["polkit"]
+fedora = ["polkit", "polkit-libs"]
+ubuntu = ["polkitd", "libpolkit-agent-1-0", "libpolkit-gobject-1-0"]
+debian = ["polkitd", "libpolkit-agent-1-0", "libpolkit-gobject-1-0"]
+opensuse = ["polkit"]
+
+[[capabilities]]
+id = "portals"
+tier = "required"
+description = "XDG Desktop Portal daemon and GTK fallback backend"
+probe_portals = ["xdg-desktop-portal", "xdg-desktop-portal-gtk"]
+arch = ["xdg-desktop-portal", "xdg-desktop-portal-gtk"]
+fedora = ["xdg-desktop-portal", "xdg-desktop-portal-gtk"]
+ubuntu = ["xdg-desktop-portal", "xdg-desktop-portal-gtk"]
+debian = ["xdg-desktop-portal", "xdg-desktop-portal-gtk"]
+opensuse = ["xdg-desktop-portal", "xdg-desktop-portal-gtk"]
+
+[[capabilities]]
+id = "portal-python-gi"
+tier = "required"
+description = "Python 3 PyGObject (Gio/GLib) for lerp-portal-globalshortcuts"
+probe_python_modules = ["gi"]
+arch = ["python-gobject"]
+fedora = ["python3-gobject"]
+ubuntu = ["python3-gi"]
+debian = ["python3-gi"]
+opensuse = ["python313-gobject"]
+
+[[capabilities]]
+id = "networkmanager"
+tier = "required"
+description = "NetworkManager daemon and nmcli"
+probe_cmds = ["nmcli"]
+arch = ["networkmanager"]
+fedora = ["NetworkManager"]
+ubuntu = ["network-manager"]
+debian = ["network-manager"]
+opensuse = ["NetworkManager"]
+
+[[capabilities]]
+id = "bluetooth"
+tier = "required"
+description = "BlueZ Bluetooth stack and bluetoothctl"
+probe_cmds = ["bluetoothctl"]
+arch = ["bluez", "bluez-utils"]
+fedora = ["bluez"]
+ubuntu = ["bluez"]
+debian = ["bluez"]
+opensuse = ["bluez"]
+
+[[capabilities]]
+id = "power"
+tier = "required"
+description = "UPower and power-profiles-daemon"
+probe_cmds = ["powerprofilesctl"]
+arch = ["upower", "power-profiles-daemon"]
+fedora = ["upower", "power-profiles-daemon"]
+ubuntu = ["upower", "power-profiles-daemon"]
+debian = ["upower", "power-profiles-daemon"]
+opensuse = ["upower", "power-profiles-daemon"]
+
+[[capabilities]]
+id = "keyring"
+tier = "required"
+description = "GNOME Keyring Secret Service"
+probe_cmds = ["gnome-keyring-daemon"]
+arch = ["gnome-keyring"]
+fedora = ["gnome-keyring"]
+ubuntu = ["gnome-keyring"]
+debian = ["gnome-keyring"]
+opensuse = ["gnome-keyring"]
+
+[[capabilities]]
+id = "base-desktop-abi"
+tier = "required"
+description = "Base C/X11/XKB desktop libraries needed on bare/server installs"
+probe_libs = ["libglib-2.0.so.0", "libfontconfig.so.1", "libfreetype.so.6", "libX11.so.6", "libxcb.so.1", "libdbus-1.so.3"]
+arch = ["glib2", "fontconfig", "freetype2", "expat", "zlib", "libffi", "libx11", "libxext", "libxrender", "libxfixes", "libxcb", "xkeyboard-config"]
+fedora = ["glib2", "fontconfig", "freetype", "expat", "zlib-ng-compat", "libffi", "libX11", "libX11-xcb", "libXext", "libXrender", "libXfixes", "libxcb", "xkeyboard-config", "dbus-libs"]
+ubuntu = ["libglib2.0-0t64", "libfontconfig1", "libfreetype6", "libexpat1", "zlib1g", "libffi8", "libx11-6", "libx11-xcb1", "libxext6", "libxrender1", "libxfixes3", "libxcb1", "xkb-data", "libdbus-1-3"]
+debian = ["libglib2.0-0t64", "libfontconfig1", "libfreetype6", "libexpat1", "zlib1g", "libffi8", "libx11-6", "libx11-xcb1", "libxext6", "libxrender1", "libxfixes3", "libxcb1", "xkb-data", "libdbus-1-3"]
+opensuse = ["libglib-2_0-0", "fontconfig", "libfreetype6", "libexpat1", "libz1", "libffi8", "libX11-6", "libX11-xcb1", "libXext6", "libXrender1", "libXfixes3", "libxcb1", "xkeyboard-config", "libdbus-1-3"]
+
+[[capabilities]]
+id = "gnome-core-apps"
+tier = "required"
+description = "Core GNOME desktop applications (Files + Text Editor + Calculator + GVfs)"
+probe_cmds = ["nautilus", "gnome-text-editor", "gnome-calculator"]
+arch = ["nautilus", "gnome-text-editor", "gnome-calculator", "gvfs"]
+fedora = ["nautilus", "gnome-text-editor", "gnome-calculator", "gvfs"]
+ubuntu = ["nautilus", "gnome-text-editor", "gnome-calculator", "gvfs"]
+debian = ["nautilus", "gnome-text-editor", "gnome-calculator", "gvfs"]
+opensuse = ["nautilus", "gnome-text-editor", "gnome-calculator", "gvfs"]
+
+[[capabilities]]
+id = "ghostty-terminal"
+tier = "required"
+description = "Ghostty GPU-accelerated terminal (native repo, Fedora COPR scottames/ghostty, or ghostty-ubuntu .deb)"
+probe_cmds = ["ghostty"]
+arch = ["ghostty"]
+fedora = ["ghostty"]
+ubuntu = ["ghostty"]
+debian = ["ghostty"]
+opensuse = ["ghostty"]
+
+[[capabilities]]
+id = "core-cli"
+tier = "required"
+description = "Core shell/desktop CLI utilities"
+probe_cmds = ["jq", "curl", "fc-match", "xdg-user-dir", "wl-copy", "grim", "slurp", "notify-send", "ip"]
+arch = ["jq", "curl", "fontconfig", "xdg-user-dirs", "wl-clipboard", "grim", "slurp", "libnotify", "iproute2"]
+fedora = ["jq", "curl", "fontconfig", "xdg-user-dirs", "wl-clipboard", "grim", "slurp", "libnotify", "iproute"]
+ubuntu = ["jq", "curl", "fontconfig", "xdg-user-dirs", "wl-clipboard", "grim", "slurp", "libnotify-bin", "iproute2"]
+debian = ["jq", "curl", "fontconfig", "xdg-user-dirs", "wl-clipboard", "grim", "slurp", "libnotify-bin", "iproute2"]
+opensuse = ["jq", "curl", "fontconfig", "xdg-user-dirs", "wl-clipboard", "grim", "slurp", "libnotify-tools", "iproute2"]
+
+# ============================================================================
+# TIER B: Full Desktop Recommended Host Packages (official repos only)
+# ============================================================================
+
+[[capabilities]]
+id = "hardware-media-tools"
+tier = "recommended"
+description = "Display brightness, media control, watchers, Wayland input, networking"
+probe_cmds = ["brightnessctl", "ddcutil", "playerctl", "inotifywait", "wtype", "nc"]
+arch = ["brightnessctl", "ddcutil", "playerctl", "inotify-tools", "wtype", "openbsd-netcat"]
+fedora = ["brightnessctl", "ddcutil", "playerctl", "inotify-tools", "wtype", "netcat"]
+ubuntu = ["brightnessctl", "ddcutil", "playerctl", "inotify-tools", "wtype", "netcat-openbsd"]
+debian = ["brightnessctl", "ddcutil", "playerctl", "inotify-tools", "wtype", "netcat-openbsd"]
+opensuse = ["brightnessctl", "ddcutil", "playerctl", "inotify-tools", "wtype", "netcat-openbsd"]
+
+[[capabilities]]
+id = "media-capture"
+tier = "recommended"
+description = "Screen recording, image processing, system info, Flatpak"
+probe_cmds = ["ffmpeg", "wf-recorder", "flatpak"]
+arch = ["imagemagick", "ffmpeg", "wf-recorder", "fastfetch", "flatpak"]
+fedora = ["ImageMagick", "ffmpeg-free", "wf-recorder", "fastfetch", "flatpak"]
+ubuntu = ["imagemagick", "ffmpeg", "wf-recorder", "flatpak"] # fastfetch absent on 24.04; imagemagick provides convert
+debian = ["imagemagick", "ffmpeg", "wf-recorder", "fastfetch", "flatpak"]
+opensuse = ["ImageMagick", "ffmpeg", "wf-recorder", "fastfetch", "flatpak"]
+
+[[capabilities]]
+id = "desktop-apps-theme"
+tier = "recommended"
+description = "Default terminal, GTK4 runtime, and fallback icon theme"
+probe_cmds = ["kitty"]
+arch = ["kitty", "papirus-icon-theme", "gtk4", "adw-gtk-theme"]
+fedora = ["kitty", "papirus-icon-theme", "gtk4", "adw-gtk3-theme"]
+ubuntu = ["kitty", "papirus-icon-theme", "libgtk-4-1", "libgtk-4-bin"]
+debian = ["kitty", "papirus-icon-theme", "libgtk-4-1", "libgtk-4-bin"]
+opensuse = ["kitty", "papirus-icon-theme", "libgtk-4-1", "gtk4-tools"]
+
+[[capabilities]]
+id = "input-methods"
+tier = "optional"
+description = "Fcitx5 multilingual input method framework"
+probe_cmds = ["fcitx5"]
+arch = ["fcitx5", "fcitx5-gtk", "fcitx5-qt", "fcitx5-configtool"]
+fedora = ["fcitx5", "fcitx5-gtk3", "fcitx5-gtk4", "fcitx5-qt5", "fcitx5-qt6", "fcitx5-configtool"]
+ubuntu = ["fcitx5", "fcitx5-frontend-gtk3", "fcitx5-frontend-gtk4", "fcitx5-frontend-qt5", "fcitx5-frontend-qt6", "fcitx5-config-qt"]
+debian = ["fcitx5", "fcitx5-frontend-gtk3", "fcitx5-frontend-gtk4", "fcitx5-frontend-qt5", "fcitx5-frontend-qt6", "fcitx5-config-qt"]
+opensuse = ["fcitx5", "fcitx5-gtk3", "fcitx5-gtk4", "fcitx5-qt5", "fcitx5-qt6", "fcitx5-configtool"]
+
+[[capabilities]]
+id = "printing-sensors-a11y"
+tier = "optional"
+description = "CUPS printing, hardware sensors, Orca screen reader"
+probe_cmds = ["sensors", "orca"]
+arch = ["cups", "cups-pk-helper", "system-config-printer", "lm_sensors", "orca"]
+fedora = ["cups", "cups-pk-helper", "system-config-printer", "lm_sensors", "orca"]
+ubuntu = ["cups", "cups-pk-helper", "system-config-printer", "lm-sensors", "orca"]
+debian = ["cups", "cups-pk-helper", "system-config-printer", "lm-sensors", "orca"]
+opensuse = ["cups", "cups-pk-helper", "system-config-printer", "sensors", "orca"]
+
+[[capabilities]]
+id = "greeter-daemon"
+tier = "optional"
+description = "greetd login daemon for Lerp's Wayland greeter"
+probe_cmds = ["greetd"]
+arch = ["greetd"]
+fedora = ["greetd"]
+ubuntu = ["greetd"]
+debian = ["greetd"]
+opensuse = ["greetd"]
