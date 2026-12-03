@@ -290,6 +290,8 @@ load_env_file "$user_env"
 had_rhi=${QSG_RHI_BACKEND:-}
 had_loop=${QSG_RENDER_LOOP:-}
 had_qt=${QT_QUICK_BACKEND:-}
+# Decouple scene-graph rendering from QML/IPC work unless the user or crash fallback chose another loop.
+[ -n "$had_loop" ] || export QSG_RENDER_LOOP=threaded
 
 setup_qml_path
 link_ui
