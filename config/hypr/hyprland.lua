@@ -118,7 +118,7 @@ local function glassLayerRule(rule)
     end
 end
 
-glassLayerRule({ name = "lerp-dock", match = { namespace = "lerp-dock" }, blur = true, ignore_alpha = 0.21, no_anim = true })
+glassLayerRule({ name = "lerp-dock", match = { namespace = "lerp-dock" }, blur = true, ignore_alpha = 0.21, blur_input_region = true, no_anim = true })
 glassLayerRule({ name = "lerp-spotlight", match = { namespace = "lerp-spotlight" }, blur = true, ignore_alpha = 0.09, blur_input_region = true, no_anim = true })
 glassLayerRule({ name = "lerp-bar", match = { namespace = "lerp-bar" }, blur = true, ignore_alpha = 0.06, blur_input_region = true, no_anim = true })
 glassLayerRule({ name = "lerp-osd", match = { namespace = "lerp-osd" }, blur = true, ignore_alpha = 0.05, no_anim = true })
