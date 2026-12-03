@@ -123,6 +123,7 @@ glassLayerRule({ name = "lerp-spotlight", match = { namespace = "lerp-spotlight"
 glassLayerRule({ name = "lerp-bar", match = { namespace = "lerp-bar" }, blur = true, ignore_alpha = 0.06, blur_input_region = true, no_anim = true })
 glassLayerRule({ name = "lerp-osd", match = { namespace = "lerp-osd" }, blur = true, ignore_alpha = 0.05, no_anim = true })
 glassLayerRule({ name = "lerp-switcher", match = { namespace = "lerp-switcher" }, blur = true, ignore_alpha = 0.12, blur_input_region = true, no_anim = true })
+hl.layer_rule({ name = "lerp-overview", match = { namespace = "lerp-overview" }, no_anim = true })
 glassLayerRule({ name = "lerp-wallpaper", match = { namespace = "lerp-wallpaper" }, blur = true, ignore_alpha = 0.10, blur_input_region = true, no_anim = true })
 glassLayerRule({ name = "lerp-polkit", match = { namespace = "lerp-polkit" }, blur = true, ignore_alpha = 0.06, no_anim = true })
 glassLayerRule({ name = "lerp-globalshortcuts", match = { namespace = "lerp-globalshortcuts" }, blur = true, ignore_alpha = 0.06, no_anim = true })
