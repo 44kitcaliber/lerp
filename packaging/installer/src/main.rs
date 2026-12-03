@@ -1,4 +1,5 @@
 mod archive;
+mod codecs;
 mod config_sync;
 mod distro;
 mod doctor;

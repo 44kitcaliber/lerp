@@ -1,6 +1,6 @@
 use crate::fs_ops::proc_uids;
 use crate::ledger::xdg_config_home;
-use crate::packages::{DistroSpec, PackagesCatalog, Tier};
+use crate::packages::{format_gpu_vendors, DistroSpec, GpuVendor, PackagesCatalog, Tier};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::env;
@@ -106,6 +106,7 @@ pub struct ProbeReport {
     pub display_manager: Option<String>,
     pub conflicting_notification_daemons: Vec<String>,
     pub existing_hypr_config: Option<PathBuf>,
+    pub gpu_vendors: Vec<GpuVendor>,
     pub capabilities: Vec<CapabilityProbe>,
 }
 
@@ -221,6 +222,7 @@ pub fn probe_system(catalog: &PackagesCatalog) -> Result<ProbeReport, String> {
     let display_manager = detect_display_manager(&init_system);
     let conflicting_notification_daemons = detect_conflicting_notifications(&init_system);
     let existing_hypr_config = detect_existing_hypr_config();
+    let gpu_vendors = detect_gpu_vendors();
 
     let ld_cache = load_ldconfig_cache();
     let has_python3 = find_cmd_in_path("python3").is_some();
@@ -293,8 +295,49 @@ pub fn probe_system(catalog: &PackagesCatalog) -> Result<ProbeReport, String> {
         display_manager,
         conflicting_notification_daemons,
         existing_hypr_config,
+        gpu_vendors,
         capabilities,
     })
+}
+
+pub fn detect_gpu_vendors() -> Vec<GpuVendor> {
+    detect_gpu_vendors_in(Path::new("/sys/bus/pci/devices"))
+}
+
+pub fn detect_gpu_vendors_in(pci_devices_dir: &Path) -> Vec<GpuVendor> {
+    let Ok(entries) = fs::read_dir(pci_devices_dir) else {
+        return Vec::new();
+    };
+    let mut found = HashSet::new();
+    for entry in entries.flatten() {
+        let dev_dir = entry.path();
+        // Filter by PCI Display Controller base class (0x03xxxx) when sysfs exposes `class`
+        // so Intel chipsets/NICs/audio bridges (0x8086) never trigger Intel GPU drivers.
+        if let Ok(class_raw) = fs::read_to_string(dev_dir.join("class")) {
+            let class_hex = class_raw.trim().to_ascii_lowercase();
+            if !class_hex.starts_with("0x03") {
+                continue;
+            }
+        }
+        let Ok(vendor_raw) = fs::read_to_string(dev_dir.join("vendor")) else {
+            continue;
+        };
+        match vendor_raw.trim().to_ascii_lowercase().as_str() {
+            "0x8086" => {
+                found.insert(GpuVendor::Intel);
+            }
+            "0x1002" => {
+                found.insert(GpuVendor::Amd);
+            }
+            "0x10de" => {
+                found.insert(GpuVendor::Nvidia);
+            }
+            _ => {}
+        }
+    }
+    let mut vendors: Vec<GpuVendor> = found.into_iter().collect();
+    vendors.sort();
+    vendors
 }
 
 pub fn portal_search_dirs(distro_spec: Option<&DistroSpec>) -> Vec<PathBuf> {
@@ -678,6 +721,7 @@ impl ProbeReport {
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| "none".to_string())
         );
+        println!("GPU vendors:     {}", format_gpu_vendors(&self.gpu_vendors));
 
         println!("\nCapabilities:");
         for cap in &self.capabilities {

@@ -236,6 +236,39 @@ ubuntu = ["jq", "curl", "fontconfig", "xdg-user-dirs", "wl-clipboard", "grim", "
 debian = ["jq", "curl", "fontconfig", "xdg-user-dirs", "wl-clipboard", "grim", "slurp", "libnotify-bin", "iproute2"]
 opensuse = ["jq", "curl", "fontconfig", "xdg-user-dirs", "wl-clipboard", "grim", "slurp", "libnotify-tools", "iproute2"]
 
+[[capabilities]]
+id = "screen-recording"
+tier = "required"
+description = "Wayland screen recording (wf-recorder) and FFmpeg CLI"
+probe_cmds = ["wf-recorder", "ffmpeg"]
+arch = ["wf-recorder", "ffmpeg"]
+fedora = ["wf-recorder", "ffmpeg-free"]
+ubuntu = ["wf-recorder", "ffmpeg"]
+debian = ["wf-recorder", "ffmpeg"]
+opensuse = ["wf-recorder", "ffmpeg"]
+
+# GPU VA-API backend drivers (auto-selected from PCI display devices in sysfs)
+[gpu_vaapi.intel]
+arch = ["intel-media-driver"]
+fedora = ["libva-intel-media-driver"]
+ubuntu = ["intel-media-va-driver"]
+debian = ["intel-media-va-driver"]
+opensuse = ["intel-media-driver"]
+
+[gpu_vaapi.amd]
+arch = [] # bundled in mesa
+fedora = ["mesa-va-drivers"]
+ubuntu = ["mesa-va-drivers"]
+debian = ["mesa-va-drivers"]
+opensuse = ["Mesa-libva"]
+
+[gpu_vaapi.nvidia]
+arch = ["libva-nvidia-driver"]
+fedora = ["libva-nvidia-driver"]
+ubuntu = ["nvidia-vaapi-driver"]
+debian = ["nvidia-vaapi-driver"]
+opensuse = ["libva-nvidia-driver"]
+
 # ============================================================================
 # TIER B: Full Desktop Recommended Host Packages (official repos only)
 # ============================================================================
@@ -254,13 +287,13 @@ opensuse = ["brightnessctl", "ddcutil", "playerctl", "inotify-tools", "wtype", "
 [[capabilities]]
 id = "media-capture"
 tier = "recommended"
-description = "Screen recording, image processing, system info, Flatpak"
-probe_cmds = ["ffmpeg", "wf-recorder", "flatpak"]
-arch = ["imagemagick", "ffmpeg", "wf-recorder", "fastfetch", "flatpak"]
-fedora = ["ImageMagick", "ffmpeg-free", "wf-recorder", "fastfetch", "flatpak"]
-ubuntu = ["imagemagick", "ffmpeg", "wf-recorder", "flatpak"] # fastfetch absent on 24.04; imagemagick provides convert
-debian = ["imagemagick", "ffmpeg", "wf-recorder", "fastfetch", "flatpak"]
-opensuse = ["ImageMagick", "ffmpeg", "wf-recorder", "fastfetch", "flatpak"]
+description = "Image processing, system info, Flatpak"
+probe_cmds = ["flatpak"]
+arch = ["imagemagick", "fastfetch", "flatpak"]
+fedora = ["ImageMagick", "fastfetch", "flatpak"]
+ubuntu = ["imagemagick", "flatpak"] # fastfetch absent on 24.04; imagemagick provides convert
+debian = ["imagemagick", "fastfetch", "flatpak"]
+opensuse = ["ImageMagick", "fastfetch", "flatpak"]
 
 [[capabilities]]
 id = "desktop-apps-theme"

@@ -1,6 +1,7 @@
 use crate::archive::{
     http_get_bytes, load_manifest, resolve_artifact, unpack_archive_atomic, verify_sha256, Manifest,
 };
+use crate::codecs::{self, CodecAction};
 use crate::config_sync::{restore_backup_snapshot, sync_desktop_configs};
 use crate::distro::{
     detect_privilege_elevator, find_cmd_in_path, is_usr_read_only, probe_system, PrivilegeElevator,
@@ -14,14 +15,14 @@ use crate::ledger::{
     home_dir, sha256_file, utc_timestamp_compact, utc_timestamp_iso, xdg_config_home,
     xdg_data_home, xdg_state_home, ConfigMode, InstallLedger, InstalledFile,
 };
-use crate::packages::{DistroSpec, PackagesCatalog, Profile};
+use crate::packages::{format_gpu_vendors, DistroSpec, PackagesCatalog, Profile};
 use crate::session::{
-    install_pam_config, install_session_script, install_user_portal_wiring,
-    install_wayland_desktop_entry, run_restorecon,
+    ensure_gsr_kms_cap, gsr_needs_cap_sys_admin, install_pam_config, install_session_script,
+    install_user_portal_wiring, install_wayland_desktop_entry, run_restorecon, GSR_KMS_SERVER_PATH,
 };
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,6 +37,7 @@ pub struct InstallPaths {
     pub etc_pam_dir: PathBuf,
     pub sys_bin_dir: PathBuf,
     pub sys_sessions_dir: PathBuf,
+    pub gsr_kms_server_path: Option<PathBuf>,
     pub usr_read_only_override: Option<bool>,
     pub run_fc_cache: bool,
 }
@@ -53,6 +55,7 @@ impl InstallPaths {
             etc_pam_dir: PathBuf::from("/etc/pam.d"),
             sys_bin_dir: PathBuf::from("/usr/local/bin"),
             sys_sessions_dir: PathBuf::from("/usr/share/wayland-sessions"),
+            gsr_kms_server_path: Some(PathBuf::from(GSR_KMS_SERVER_PATH)),
             usr_read_only_override: None,
             run_fc_cache: true,
         })
@@ -71,6 +74,7 @@ impl InstallPaths {
             etc_pam_dir: root.join("etc/pam.d"),
             sys_bin_dir: root.join("usr/local/bin"),
             sys_sessions_dir: root.join("usr/share/wayland-sessions"),
+            gsr_kms_server_path: None,
             usr_read_only_override: Some(false),
             run_fc_cache: false,
         }
@@ -131,6 +135,10 @@ pub struct InstallOptions {
     /// Skip installing PAM and Wayland session files
     #[arg(long)]
     pub skip_session: bool,
+
+    /// Opt in to third-party hardware H.264/HEVC codecs (Packman on openSUSE, RPM Fusion Free on Fedora)
+    #[arg(long)]
+    pub codecs: bool,
 
     /// Print planned actions without modifying the system
     #[arg(long)]
@@ -193,6 +201,7 @@ struct InstallPlan<'a> {
     probe: &'a ProbeReport,
     version: &'a str,
     missing_packages: &'a [String],
+    codec_action: CodecAction,
     runtime_input: Option<&'a ResolvedArtifact>,
     desktop_input: Option<&'a ResolvedArtifact>,
     assets_input: Option<&'a ResolvedArtifact>,
@@ -264,7 +273,12 @@ pub fn run_install_with_context(
     let missing_packages = if opts.skip_packages {
         Vec::new()
     } else {
-        compute_missing_packages(probe, distro_spec, opts.profile)
+        compute_missing_packages(probe, catalog, distro_key, distro_spec, opts.profile)
+    };
+    let codec_action = if opts.skip_packages {
+        CodecAction::NotNeeded
+    } else {
+        codecs::decide_action(distro_key, opts.codecs, opts.yes, io::stdin().is_terminal())
     };
 
     if opts.dry_run {
@@ -276,6 +290,7 @@ pub fn run_install_with_context(
             probe,
             version: &version,
             missing_packages: &missing_packages,
+            codec_action,
             runtime_input: inputs.runtime.as_ref(),
             desktop_input: inputs.desktop.as_ref(),
             assets_input: inputs.assets.as_ref(),
@@ -298,7 +313,7 @@ pub fn run_install_with_context(
             enable_fedora_ghostty_copr(probe)?;
         }
         let mut defer_apt_ghostty = false;
-        let pkgs_for_pm: Vec<String> = if matches!(distro_key, "ubuntu" | "debian")
+        let mut pkgs_for_pm: Vec<String> = if matches!(distro_key, "ubuntu" | "debian")
             && missing_packages.iter().any(|p| p == "ghostty")
         {
             defer_apt_ghostty = true;
@@ -311,6 +326,16 @@ pub fn run_install_with_context(
             missing_packages.clone()
         };
 
+        // On openSUSE, libva-nvidia-driver may not exist in default repo-oss unless a non-free/OBS repo is enabled.
+        if distro_key == "opensuse" && pkgs_for_pm.iter().any(|p| p == "libva-nvidia-driver")
+            && !is_zypper_package_available("libva-nvidia-driver")
+        {
+            eprintln!(
+                "Note: libva-nvidia-driver is not available in currently enabled openSUSE repos; skipping (enable the NVIDIA/non-free repo if you need NVIDIA VA-API)."
+            );
+            pkgs_for_pm.retain(|p| p != "libva-nvidia-driver");
+        }
+
         if !pkgs_for_pm.is_empty() {
             install_host_packages(distro_spec, &pkgs_for_pm, &probe.privilege_elevator)?;
             installed_packages.extend(pkgs_for_pm);
@@ -319,6 +344,22 @@ pub fn run_install_with_context(
             install_apt_ghostty(probe, &paths.state_dir.join("downloads"))?;
             installed_packages.push("ghostty".to_string());
         }
+    }
+
+    let mut show_codec_followup = false;
+    match codec_action {
+        CodecAction::NotNeeded => {}
+        CodecAction::Enable => codecs::enable_distro_codecs(distro_key, probe)?,
+        CodecAction::PromptInteractive => {
+            if let Some(prompt) = codecs::interactive_prompt(distro_key) {
+                if confirm_optional(prompt)? {
+                    codecs::enable_distro_codecs(distro_key, probe)?;
+                } else {
+                    show_codec_followup = true;
+                }
+            }
+        }
+        CodecAction::SkipWithHint => show_codec_followup = true,
     }
 
     let mut installed_files = Vec::new();
@@ -402,6 +443,15 @@ pub fn run_install_with_context(
             if matches!(probe.selinux, SelinuxMode::Enforcing | SelinuxMode::Permissive) {
                 run_restorecon(&system_files, &probe.privilege_elevator);
             }
+
+            if let Some(ref gsr_path) = paths.gsr_kms_server_path {
+                if let Err(e) = ensure_gsr_kms_cap(gsr_path, &probe.privilege_elevator) {
+                    eprintln!(
+                        "Warning: could not set cap_sys_admin+ep on {} ({e}); Lerp will use wf-recorder without root prompts.",
+                        gsr_path.display()
+                    );
+                }
+            }
         }
 
         for f in system_files {
@@ -434,6 +484,11 @@ pub fn run_install_with_context(
     ledger.save_atomic(&paths.ledger_path)?;
 
     println!("Lerp {} installed at {}", ledger.version, paths.prefix.display());
+    if show_codec_followup {
+        if let Some(note) = codecs::followup_note(distro_key) {
+            println!("{note}");
+        }
+    }
     Ok(())
 }
 
@@ -1105,6 +1160,8 @@ fn restore_ledger_backup(ledger: &InstallLedger, paths: &InstallPaths) -> Result
 
 pub fn compute_missing_packages(
     probe: &ProbeReport,
+    catalog: &PackagesCatalog,
+    distro_key: &str,
     distro_spec: &DistroSpec,
     profile: Profile,
 ) -> Vec<String> {
@@ -1117,6 +1174,11 @@ pub fn compute_missing_packages(
                     pkgs.push(pkg.clone());
                 }
             }
+        }
+    }
+    for pkg in catalog.gpu_vaapi_packages(distro_key, &probe.gpu_vendors) {
+        if seen.insert(pkg.clone()) && !is_package_installed(distro_spec, &pkg) {
+            pkgs.push(pkg);
         }
     }
     pkgs
@@ -1132,13 +1194,36 @@ fn is_package_installed(spec: &DistroSpec, pkg: &str) -> bool {
     let Ok(out) = Command::new(cmd).args(args).arg(pkg).output() else {
         return false;
     };
-    if !out.status.success() {
+    if out.status.success() {
+        if spec.package_manager == "apt" {
+            return String::from_utf8_lossy(&out.stdout).contains("install ok installed");
+        }
+        return true;
+    }
+    // On RPM distros, virtual provides (e.g. Fedora 45's mesa-dri-drivers providing mesa-va-drivers
+    // or openSUSE's ffmpeg-7/ffmpeg-8 providing ffmpeg) satisfy the requirement cleanly.
+    if cmd == "rpm" {
+        return Command::new("rpm")
+            .args(["-q", "--whatprovides", pkg])
+            .output()
+            .is_ok_and(|o| o.status.success());
+    }
+    false
+}
+
+fn is_zypper_package_available(pkg: &str) -> bool {
+    if find_cmd_in_path("zypper").is_none() {
         return false;
     }
-    if spec.package_manager == "apt" {
-        return String::from_utf8_lossy(&out.stdout).contains("install ok installed");
-    }
-    true
+    Command::new("zypper")
+        .args(["--non-interactive", "info", pkg])
+        .output()
+        .is_ok_and(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .any(|l| l.starts_with("Name"))
+        })
 }
 
 fn install_host_packages(
@@ -1319,7 +1404,7 @@ fn resolve_active_runtime_dir(prefix: &Path, current_ver: &str) -> Option<PathBu
     None
 }
 
-fn confirm_or_abort(prompt: &str) -> Result<(), String> {
+fn confirm_optional(prompt: &str) -> Result<bool, String> {
     print!("{prompt} [y/N] ");
     io::stdout().flush().map_err(|e| e.to_string())?;
     let mut line = String::new();
@@ -1327,7 +1412,11 @@ fn confirm_or_abort(prompt: &str) -> Result<(), String> {
         .read_line(&mut line)
         .map_err(|e| format!("failed reading confirmation: {e}"))?;
     let ans = line.trim().to_lowercase();
-    if ans == "y" || ans == "yes" {
+    Ok(ans == "y" || ans == "yes")
+}
+
+fn confirm_or_abort(prompt: &str) -> Result<(), String> {
+    if confirm_optional(prompt)? {
         Ok(())
     } else {
         Err("aborted by user".to_string())
@@ -1345,6 +1434,7 @@ fn print_install_plan(plan: &InstallPlan<'_>) {
     println!("  Profile:      {}", plan.opts.profile);
     println!("  Config mode:  {}", plan.opts.config_mode);
     println!("  User-only:    {}", plan.opts.user_only);
+    println!("  GPU vendors:  {}", format_gpu_vendors(&plan.probe.gpu_vendors));
 
     if plan.missing_packages.is_empty() {
         println!(
@@ -1366,6 +1456,11 @@ fn print_install_plan(plan: &InstallPlan<'_>) {
             plan.missing_packages.join(" ")
         );
     }
+
+    println!(
+        "  Codecs:       {}",
+        codecs::plan_summary(plan.distro_key, plan.codec_action)
+    );
 
     if let Some((rt, sha)) = plan.runtime_input {
         println!(
@@ -1433,6 +1528,14 @@ fn print_install_plan(plan: &InstallPlan<'_>) {
                 "  Session file: {}/hyprlerp.desktop",
                 plan.paths.sys_sessions_dir.display()
             );
+            if let Some(ref gsr_path) = plan.paths.gsr_kms_server_path {
+                if gsr_needs_cap_sys_admin(gsr_path) {
+                    println!(
+                        "  GSR hygiene:  setcap cap_sys_admin+ep {}",
+                        gsr_path.display()
+                    );
+                }
+            }
         }
     }
     println!("  Ledger:       {}", plan.paths.ledger_path.display());
@@ -1509,6 +1612,7 @@ mod tests {
             display_manager: None,
             conflicting_notification_daemons: vec![],
             existing_hypr_config: Some(root.join("config/hypr")),
+            gpu_vendors: vec![],
             capabilities: vec![crate::distro::CapabilityProbe {
                 id: "xwayland".to_string(),
                 tier: Tier::Required,
@@ -1574,6 +1678,7 @@ mod tests {
             config_mode: ConfigMode::Isolated,
             skip_packages: true,
             skip_session: false,
+            codecs: false,
             dry_run: true,
             yes: true,
         };
@@ -1704,6 +1809,7 @@ mod tests {
             config_mode: ConfigMode::Merge,
             skip_packages: true,
             skip_session: true,
+            codecs: false,
             dry_run: false,
             yes: true,
         };
@@ -1805,6 +1911,7 @@ mod tests {
             config_mode: ConfigMode::Isolated,
             skip_packages: true,
             skip_session: true,
+            codecs: false,
             dry_run: false,
             yes: true,
         };
@@ -1943,6 +2050,7 @@ mod tests {
             config_mode: ConfigMode::Isolated,
             skip_packages: true,
             skip_session: true,
+            codecs: false,
             dry_run: false,
             yes: true,
         };
@@ -1990,5 +2098,108 @@ mod tests {
         assert!(!merge.contains("LERP_HYPR_CONFIG_DIR"));
         assert!(merge.contains(r#"exec "$prefix/bin/start-hyprland" --no-nixgl --path "$prefix/bin/Hyprland" "$@""#));
         assert!(merge.contains(r#"exec "$prefix/bin/Hyprland" "$@""#));
+    }
+
+    #[test]
+    fn gpu_vendor_detection_and_vaapi_package_resolution_across_all_distros() {
+        use crate::packages::GpuVendor;
+
+        let tmp = TempDir::new("lerp-up-pci-gpu-test");
+        let pci = tmp.path();
+        let add_pci = |slot: &str, vendor: &str, class: &str| {
+            let dir = pci.join(slot);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("vendor"), format!("{vendor}\n")).unwrap();
+            fs::write(dir.join("class"), format!("{class}\n")).unwrap();
+        };
+
+        // Non-display Intel PCI devices (host bridge, NIC) must not trigger Intel VA-API.
+        add_pci("0000:00:00.0", "0x8086", "0x060000");
+        add_pci("0000:00:1f.6", "0x8086", "0x020000");
+        assert!(crate::distro::detect_gpu_vendors_in(pci).is_empty());
+
+        add_pci("0000:03:00.0", "0x1002", "0x030000");
+        assert_eq!(crate::distro::detect_gpu_vendors_in(pci), vec![GpuVendor::Amd]);
+
+        add_pci("0000:01:00.0", "0x10de", "0x030200");
+        assert_eq!(
+            crate::distro::detect_gpu_vendors_in(pci),
+            vec![GpuVendor::Amd, GpuVendor::Nvidia]
+        );
+
+        add_pci("0000:00:02.0", "0x8086", "0x038000");
+        assert_eq!(
+            crate::distro::detect_gpu_vendors_in(pci),
+            vec![GpuVendor::Intel, GpuVendor::Amd, GpuVendor::Nvidia]
+        );
+
+        let catalog = PackagesCatalog::load_embedded().unwrap();
+        let expected: &[(&str, GpuVendor, &[&str])] = &[
+            ("arch", GpuVendor::Intel, &["intel-media-driver"]),
+            ("fedora", GpuVendor::Intel, &["libva-intel-media-driver"]),
+            ("ubuntu", GpuVendor::Intel, &["intel-media-va-driver"]),
+            ("debian", GpuVendor::Intel, &["intel-media-va-driver"]),
+            ("opensuse", GpuVendor::Intel, &["intel-media-driver"]),
+            ("arch", GpuVendor::Amd, &[]),
+            ("fedora", GpuVendor::Amd, &["mesa-va-drivers"]),
+            ("ubuntu", GpuVendor::Amd, &["mesa-va-drivers"]),
+            ("debian", GpuVendor::Amd, &["mesa-va-drivers"]),
+            ("opensuse", GpuVendor::Amd, &["Mesa-libva"]),
+            ("arch", GpuVendor::Nvidia, &["libva-nvidia-driver"]),
+            ("fedora", GpuVendor::Nvidia, &["libva-nvidia-driver"]),
+            ("ubuntu", GpuVendor::Nvidia, &["nvidia-vaapi-driver"]),
+            ("debian", GpuVendor::Nvidia, &["nvidia-vaapi-driver"]),
+            ("opensuse", GpuVendor::Nvidia, &["libva-nvidia-driver"]),
+        ];
+        for &(distro, vendor, want) in expected {
+            assert_eq!(
+                catalog.gpu_vaapi_packages(distro, &[vendor]),
+                want,
+                "mismatch for {distro}/{vendor}"
+            );
+        }
+        assert_eq!(
+            catalog.gpu_vaapi_packages("fedora", &[GpuVendor::Intel, GpuVendor::Nvidia]),
+            vec!["libva-intel-media-driver", "libva-nvidia-driver"]
+        );
+
+        let mut fake_fedora = fake_probe(pci);
+        fake_fedora.distro_key = Some("fedora".to_string());
+        fake_fedora.gpu_vendors = vec![GpuVendor::Intel, GpuVendor::Amd];
+        let mut fake_spec = catalog.distro("fedora").unwrap().clone();
+        fake_spec.query_cmd = vec!["nonexistent-query-tool-for-test".to_string()];
+        let missing = compute_missing_packages(
+            &fake_fedora,
+            &catalog,
+            "fedora",
+            &fake_spec,
+            Profile::Core,
+        );
+        assert!(missing.contains(&"libva-intel-media-driver".to_string()));
+        assert!(missing.contains(&"mesa-va-drivers".to_string()));
+
+        let rec = catalog
+            .capabilities
+            .iter()
+            .find(|c| c.id == "screen-recording")
+            .expect("screen-recording capability missing");
+        assert_eq!(rec.tier, Tier::Required);
+        for d in ["arch", "fedora", "ubuntu", "debian", "opensuse"] {
+            let pkgs = rec.packages_for(d);
+            assert!(pkgs.iter().any(|p| p == "wf-recorder"), "{d} missing wf-recorder");
+            assert!(
+                pkgs.iter().any(|p| p == "ffmpeg" || p == "ffmpeg-free"),
+                "{d} missing ffmpeg"
+            );
+        }
+        for cap in &catalog.capabilities {
+            for d in ["arch", "fedora", "ubuntu", "debian", "opensuse"] {
+                assert!(
+                    !cap.packages_for(d).iter().any(|p| p.contains("gpu-screen-recorder")),
+                    "gpu-screen-recorder must not be auto-installed ({}/{d})",
+                    cap.id
+                );
+            }
+        }
     }
 }

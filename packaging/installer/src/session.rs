@@ -3,6 +3,9 @@ use crate::fs_ops::{atomic_write_file, install_elevated_file, run_elevated_cmd};
 use crate::ledger::{ConfigMode, InstalledFile};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const GSR_KMS_SERVER_PATH: &str = "/usr/bin/gsr-kms-server";
 
 pub fn install_pam_config(
     etc_pam_dir: &Path,
@@ -186,5 +189,71 @@ pub fn run_restorecon(files: &[InstalledFile], elevator: &PrivilegeElevator) {
     }
     if let Err(e) = run_elevated_cmd(elevator, "restorecon", &args) {
         eprintln!("Warning: restorecon failed ({e})");
+    }
+}
+
+pub fn getcap_has_cap_sys_admin(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    for token in lower.split_whitespace() {
+        if !token.contains("cap_sys_admin") {
+            continue;
+        }
+        // Matches forms like `cap_sys_admin=ep`, `cap_sys_admin+ep`, or `cap_sys_admin,cap_net_admin=ep`.
+        if let Some((_, flags)) = token.split_once('=').or_else(|| token.split_once('+')) {
+            if flags.contains('e') && flags.contains('p') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn gsr_needs_cap_sys_admin(gsr_path: &Path) -> bool {
+    if !gsr_path.is_file() {
+        return false;
+    }
+    let Ok(out) = Command::new("getcap").arg(gsr_path).output() else {
+        return true;
+    };
+    if !out.status.success() {
+        return true;
+    }
+    !getcap_has_cap_sys_admin(&String::from_utf8_lossy(&out.stdout))
+}
+
+pub fn ensure_gsr_kms_cap(gsr_path: &Path, elevator: &PrivilegeElevator) -> Result<bool, String> {
+    if !gsr_needs_cap_sys_admin(gsr_path) {
+        return Ok(false);
+    }
+    if find_cmd_in_path("setcap").is_none() {
+        eprintln!(
+            "Note: {} lacks cap_sys_admin+ep and `setcap` is unavailable; Lerp will use wf-recorder without root prompts.",
+            gsr_path.display()
+        );
+        return Ok(false);
+    }
+    let path_str = gsr_path.to_string_lossy();
+    run_elevated_cmd(elevator, "setcap", &["cap_sys_admin+ep", &path_str])?;
+    println!(
+        "Configured {} with cap_sys_admin+ep (no root prompt during screen recording).",
+        gsr_path.display()
+    );
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::getcap_has_cap_sys_admin;
+
+    #[test]
+    fn gsr_getcap_capability_parser() {
+        assert!(getcap_has_cap_sys_admin("/usr/bin/gsr-kms-server cap_sys_admin=ep\n"));
+        assert!(getcap_has_cap_sys_admin("/usr/bin/gsr-kms-server = cap_sys_admin+ep\n"));
+        assert!(getcap_has_cap_sys_admin(
+            "/usr/bin/gsr-kms-server cap_net_raw,cap_sys_admin=ep\n"
+        ));
+        assert!(!getcap_has_cap_sys_admin(""));
+        assert!(!getcap_has_cap_sys_admin("/usr/bin/gsr-kms-server cap_sys_admin=p\n"));
+        assert!(!getcap_has_cap_sys_admin("/usr/bin/gsr-kms-server cap_net_admin=ep\n"));
     }
 }

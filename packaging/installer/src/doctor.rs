@@ -3,6 +3,7 @@ use crate::distro::{
 };
 use crate::ledger::{xdg_config_home, xdg_data_home, InstallLedger};
 use crate::packages::{PackagesCatalog, Tier};
+use crate::session::{gsr_needs_cap_sys_admin, GSR_KMS_SERVER_PATH};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -247,6 +248,28 @@ pub fn run_doctor(explicit_prefix: Option<PathBuf>) -> Result<DoctorReport, Stri
     // 10. Font resolution check (when fc-match is present)
     if let Some(font_check) = check_font_resolution() {
         checks.push(font_check);
+    }
+
+    // 11. Optional gpu-screen-recorder capability hygiene (only when gsr-kms-server is installed)
+    let gsr_path = Path::new(GSR_KMS_SERVER_PATH);
+    if gsr_path.is_file() {
+        if gsr_needs_cap_sys_admin(gsr_path) {
+            checks.push(DoctorCheck {
+                name: "gpu-screen-recorder".to_string(),
+                status: CheckStatus::Warn,
+                detail: format!(
+                    "{} lacks cap_sys_admin+ep (Lerp falls back to wf-recorder; fix with: sudo setcap cap_sys_admin+ep {})",
+                    gsr_path.display(),
+                    gsr_path.display()
+                ),
+            });
+        } else {
+            checks.push(DoctorCheck {
+                name: "gpu-screen-recorder".to_string(),
+                status: CheckStatus::Pass,
+                detail: format!("{} has cap_sys_admin+ep", gsr_path.display()),
+            });
+        }
     }
 
     Ok(DoctorReport { prefix, checks })

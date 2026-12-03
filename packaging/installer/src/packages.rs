@@ -1,11 +1,46 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// Embedded empirically verified host package map for all supported Tier-1 distros.
 pub const EMBEDDED_PACKAGES_TOML: &str = include_str!("../../distros/packages.toml");
 
 #[cfg(test)]
 pub const TIER1_DISTROS: &[&str] = &["arch", "fedora", "ubuntu", "debian", "opensuse"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GpuVendor {
+    Intel,
+    Amd,
+    Nvidia,
+}
+
+impl GpuVendor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GpuVendor::Intel => "intel",
+            GpuVendor::Amd => "amd",
+            GpuVendor::Nvidia => "nvidia",
+        }
+    }
+}
+
+impl std::fmt::Display for GpuVendor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+pub fn format_gpu_vendors(vendors: &[GpuVendor]) -> String {
+    if vendors.is_empty() {
+        return "none detected".to_string();
+    }
+    vendors
+        .iter()
+        .map(|v| v.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -101,11 +136,60 @@ impl Capability {
     }
 }
 
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct DistroPackageList {
+    #[serde(default)]
+    pub arch: Vec<String>,
+    #[serde(default)]
+    pub fedora: Vec<String>,
+    #[serde(default)]
+    pub ubuntu: Vec<String>,
+    #[serde(default)]
+    pub debian: Vec<String>,
+    #[serde(default)]
+    pub opensuse: Vec<String>,
+}
+
+impl DistroPackageList {
+    pub fn packages_for(&self, distro_key: &str) -> &[String] {
+        match distro_key {
+            "arch" => &self.arch,
+            "fedora" => &self.fedora,
+            "ubuntu" => &self.ubuntu,
+            "debian" => &self.debian,
+            "opensuse" => &self.opensuse,
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct GpuVaapiCatalog {
+    #[serde(default)]
+    pub intel: DistroPackageList,
+    #[serde(default)]
+    pub amd: DistroPackageList,
+    #[serde(default)]
+    pub nvidia: DistroPackageList,
+}
+
+impl GpuVaapiCatalog {
+    pub fn packages_for(&self, vendor: GpuVendor, distro_key: &str) -> &[String] {
+        match vendor {
+            GpuVendor::Intel => self.intel.packages_for(distro_key),
+            GpuVendor::Amd => self.amd.packages_for(distro_key),
+            GpuVendor::Nvidia => self.nvidia.packages_for(distro_key),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PackagesCatalog {
     pub schema_version: u32,
     pub distros: BTreeMap<String, DistroSpec>,
     pub capabilities: Vec<Capability>,
+    #[serde(default)]
+    pub gpu_vaapi: GpuVaapiCatalog,
 }
 
 impl PackagesCatalog {
@@ -119,6 +203,19 @@ impl PackagesCatalog {
 
     pub fn distro(&self, key: &str) -> Option<&DistroSpec> {
         self.distros.get(key)
+    }
+
+    pub fn gpu_vaapi_packages(&self, distro_key: &str, vendors: &[GpuVendor]) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for &vendor in vendors {
+            for pkg in self.gpu_vaapi.packages_for(vendor, distro_key) {
+                if seen.insert(pkg.clone()) {
+                    out.push(pkg.clone());
+                }
+            }
+        }
+        out
     }
 }
 
