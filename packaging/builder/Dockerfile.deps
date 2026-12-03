@@ -1,0 +1,133 @@
+# syntax=docker/dockerfile:1
+# Pinned Wayland, Lua 5.5, and Hypr* ecosystem dependencies compiled into /opt/lerp
+# against Ubuntu 24.04 glibc 2.39 with GCC 15.
+FROM lerp-builder-base:ubuntu2404
+
+ENV PREFIX=/opt/lerp \
+    LD_LIBRARY_PATH=/opt/lerp/lib:/opt/qt/6.12.1/gcc_64/lib \
+    PKG_CONFIG_PATH=/opt/lerp/lib/pkgconfig:/opt/lerp/share/pkgconfig:/opt/qt/6.12.1/gcc_64/lib/pkgconfig \
+    CMAKE_PREFIX_PATH=/opt/lerp:/opt/qt/6.12.1/gcc_64
+
+RUN mkdir -p /opt/lerp/bin /opt/lerp/lib/pkgconfig /opt/lerp/include /opt/lerp/share
+
+# 1. Wayland 1.25.0 + wayland-protocols 1.49
+RUN set -eux; \
+    git clone --depth 1 --branch 1.25.0 https://gitlab.freedesktop.org/wayland/wayland.git /tmp/wayland; \
+    meson setup /tmp/wayland/build /tmp/wayland --prefix=/opt/lerp --libdir=lib -Ddocumentation=false -Dtests=false; \
+    ninja -C /tmp/wayland/build install; \
+    rm -rf /tmp/wayland; \
+    git clone --depth 1 --branch 1.49 https://gitlab.freedesktop.org/wayland/wayland-protocols.git /tmp/wayland-protocols; \
+    meson setup /tmp/wayland-protocols/build /tmp/wayland-protocols --prefix=/opt/lerp --libdir=lib -Dtests=false; \
+    ninja -C /tmp/wayland-protocols/build install; \
+    rm -rf /tmp/wayland-protocols
+
+# 2. libxkbcommon 1.13.1 + libinput 1.31.3 + libdisplay-info 0.3.0
+RUN set -eux; \
+    apt-get update -qq && apt-get install -y --no-install-recommends xkb-data hwdata && rm -rf /var/lib/apt/lists/*; \
+    git clone --depth 1 --branch xkbcommon-1.13.1 https://github.com/xkbcommon/libxkbcommon.git /tmp/xkbcommon; \
+    meson setup /tmp/xkbcommon/build /tmp/xkbcommon --prefix=/opt/lerp --libdir=lib \
+        -Dxkb-config-root=/usr/share/X11/xkb -Dx-locale-root=/usr/share/X11/locale \
+        -Denable-docs=false -Denable-wayland=true -Denable-x11=true -Denable-xkbregistry=true -Denable-bash-completion=false; \
+    ninja -C /tmp/xkbcommon/build install; \
+    rm -rf /tmp/xkbcommon
+
+RUN set -eux; \
+    git clone --depth 1 --branch 1.31.3 https://gitlab.freedesktop.org/libinput/libinput.git /tmp/libinput; \
+    meson setup /tmp/libinput/build /tmp/libinput --prefix=/opt/lerp --libdir=lib \
+        -Ddocumentation=false -Dtests=false -Ddebug-gui=false -Dlibwacom=true; \
+    ninja -C /tmp/libinput/build install; \
+    rm -rf /tmp/libinput
+
+RUN set -eux; \
+    git clone --depth 1 --branch 0.3.0 https://gitlab.freedesktop.org/emersion/libdisplay-info.git /tmp/display-info; \
+    meson setup /tmp/display-info/build /tmp/display-info --prefix=/opt/lerp --libdir=lib; \
+    ninja -C /tmp/display-info/build install; \
+    rm -rf /tmp/display-info
+
+# 3. xcb-util-errors 1.0.1 + tomlplusplus 3.4.0 + sdbus-c++ 2.2.1 + cpptrace 1.0.4 + glaze 7.2.0
+RUN set -eux; \
+    apt-get update -qq && apt-get install -y --no-install-recommends make && rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL https://xcb.freedesktop.org/dist/xcb-util-errors-1.0.1.tar.xz -o /tmp/xcb-errors.tar.xz; \
+    mkdir -p /tmp/xcb-errors && tar -xf /tmp/xcb-errors.tar.xz -C /tmp/xcb-errors --strip-components=1; \
+    (cd /tmp/xcb-errors && ./configure --prefix=/opt/lerp --libdir=/opt/lerp/lib && make -j"$(nproc)" install); \
+    rm -rf /tmp/xcb-errors /tmp/xcb-errors.tar.xz; \
+    git clone --depth 1 --branch v3.4.0 https://github.com/marzer/tomlplusplus.git /tmp/tomlpp; \
+    meson setup /tmp/tomlpp/build /tmp/tomlpp --prefix=/opt/lerp --libdir=lib -Dbuild_tests=false; \
+    ninja -C /tmp/tomlpp/build install; \
+    rm -rf /tmp/tomlpp; \
+    git clone --depth 1 --branch v2.2.1 https://github.com/Kistler-Group/sdbus-cpp.git /tmp/sdbus-cpp; \
+    cmake -S /tmp/sdbus-cpp -B /tmp/sdbus-cpp/build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/lerp -DCMAKE_INSTALL_LIBDIR=lib \
+        -DSDBUSCPP_BUILD_CODEGEN=OFF -DSDBUSCPP_BUILD_DOCS=OFF -DBUILD_SHARED_LIBS=ON; \
+    cmake --build /tmp/sdbus-cpp/build -j"$(nproc)" && cmake --install /tmp/sdbus-cpp/build; \
+    rm -rf /tmp/sdbus-cpp; \
+    git clone --depth 1 --branch v1.0.4 https://github.com/jeremy-rifkin/cpptrace.git /tmp/cpptrace; \
+    cmake -S /tmp/cpptrace -B /tmp/cpptrace/build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/lerp -DCMAKE_INSTALL_LIBDIR=lib \
+        -DBUILD_SHARED_LIBS=ON -DCPPTRACE_USE_EXTERNAL_LIBDWARF=OFF -DCPPTRACE_GET_SYMBOLS_WITH_LIBDWARF=ON; \
+    cmake --build /tmp/cpptrace/build -j"$(nproc)" && cmake --install /tmp/cpptrace/build; \
+    rm -rf /tmp/cpptrace; \
+    git clone --depth 1 --branch v7.2.0 https://github.com/stephenberry/glaze.git /tmp/glaze; \
+    cmake -S /tmp/glaze -B /tmp/glaze/build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/lerp -DCMAKE_INSTALL_LIBDIR=lib \
+        -Dglaze_DEVELOPER_MODE=OFF; \
+    cmake --install /tmp/glaze/build; \
+    rm -rf /tmp/glaze
+
+# 4. Lua 5.5.1 as shared library (liblua.so.5.5) + pkg-config files
+RUN <<'SCRIPT'
+set -eux
+curl -fsSL https://www.lua.org/ftp/lua-5.5.1.tar.gz -o /tmp/lua.tar.gz
+mkdir -p /tmp/lua && tar -xf /tmp/lua.tar.gz -C /tmp/lua --strip-components=1
+cd /tmp/lua/src
+make linux MYCFLAGS="-fPIC -O2 -DLUA_USE_LINUX" MYLDFLAGS="-Wl,-E"
+gcc -shared -Wl,-soname,liblua.so.5.5 -o liblua.so.5.5 $(ls *.o | grep -vE '^(lua|luac)\.o$') -lm -ldl
+install -Dm755 liblua.so.5.5 /opt/lerp/lib/liblua.so.5.5
+ln -sf liblua.so.5.5 /opt/lerp/lib/liblua.so
+install -Dm755 lua /opt/lerp/bin/lua
+install -Dm755 luac /opt/lerp/bin/luac
+install -Dm644 lua.h luaconf.h lualib.h lauxlib.h lua.hpp /opt/lerp/include/
+cat > /opt/lerp/lib/pkgconfig/lua5.5.pc <<'EOF'
+prefix=/opt/lerp
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: Lua
+Description: An Extensible Extension Language
+Version: 5.5.1
+Libs: -L${libdir} -llua -lm -ldl
+Cflags: -I${includedir}
+EOF
+ln -sf lua5.5.pc /opt/lerp/lib/pkgconfig/lua55.pc
+ln -sf lua5.5.pc /opt/lerp/lib/pkgconfig/lua.pc
+rm -rf /tmp/lua /tmp/lua.tar.gz
+SCRIPT
+
+# 5. Pinned Hypr* ecosystem (exact commits from hyprlerp/flake.lock)
+RUN set -eux; \
+    build_hypr_cmake() { \
+        name=$1; repo=$2; rev=$3; shift 3; \
+        git clone "https://github.com/${repo}.git" "/tmp/${name}"; \
+        git -C "/tmp/${name}" checkout "${rev}"; \
+        cmake -S "/tmp/${name}" -B "/tmp/${name}/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/opt/lerp \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            "$@"; \
+        cmake --build "/tmp/${name}/build" -j"$(nproc)"; \
+        cmake --install "/tmp/${name}/build"; \
+        rm -rf "/tmp/${name}"; \
+    }; \
+    build_hypr_cmake hyprutils hyprwm/hyprutils 7e1f69209cd910615d0573a93fa970408f643539; \
+    build_hypr_cmake hyprwayland-scanner hyprwm/hyprwayland-scanner 62e62c1ca23da17612c6890d4ad2064f575643db; \
+    build_hypr_cmake hyprland-protocols hyprwm/hyprland-protocols cd1aba6bd78775825eb230b3a4274c48b6705eb7; \
+    build_hypr_cmake hyprlang hyprwm/hyprlang 9508458be316a0d70d37ebed1ab725ccd10411ff; \
+    build_hypr_cmake hyprcursor hyprwm/hyprcursor 2dda8586322cfc7c03532687de248ee851a49738; \
+    build_hypr_cmake hyprgraphics hyprwm/hyprgraphics ade4ef0a887d2740efb9c9af2ddb175633365e1b; \
+    build_hypr_cmake hyprwire hyprwm/hyprwire a546e42d45e161682f729ebf52375bd4800d7041; \
+    build_hypr_cmake aquamarine hyprwm/aquamarine 9887f39574f2afeae3aeb6687db6cd0c030ccf94
+
+RUN apt-get update -qq && apt-get install -y --no-install-recommends glslang-tools libiniparser-dev libopengl-dev && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build

@@ -1,0 +1,184 @@
+name: Multi-Distro Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version label (defaults to git ref name)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-installer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust musl toolchain
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Test and build static lerp-up
+        working-directory: packaging/installer
+        run: |
+          cargo test --target x86_64-unknown-linux-musl
+          cargo build --release --target x86_64-unknown-linux-musl
+      - name: Stage installer artifacts
+        run: |
+          mkdir -p out
+          cp packaging/installer/target/x86_64-unknown-linux-musl/release/lerp-up out/lerp-up-x86_64-linux-musl
+          cp packaging/install.sh out/install.sh
+          chmod 755 out/lerp-up-x86_64-linux-musl out/install.sh
+          (cd out && sha256sum lerp-up-x86_64-linux-musl > lerp-up-x86_64-linux-musl.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: out/
+
+  build-runtime-and-desktop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src/lerp
+      - uses: actions/checkout@v4
+        with:
+          repository: thelerp/core
+          path: src/core
+      - uses: actions/checkout@v4
+        with:
+          repository: thelerp/mac
+          path: src/mac
+      - uses: actions/checkout@v4
+        with:
+          repository: thelerp/hyprdecor
+          path: src/hyprdecor
+      - uses: actions/checkout@v4
+        with:
+          repository: thelerp/hyprlerp
+          ref: hyprlerp
+          path: src/hyprlerp
+      - name: Resolve version
+        id: ver
+        run: |
+          v="${{ inputs.version || github.ref_name }}"
+          echo "version=${v#v}" >> "$GITHUB_OUTPUT"
+      - name: Build runtime builder images
+        run: |
+          docker build -f src/lerp/packaging/builder/Dockerfile.base -t lerp-builder-base:ubuntu2404 src/lerp/packaging/builder
+          docker build -f src/lerp/packaging/builder/Dockerfile.deps -t lerp-builder-deps:ubuntu2404 src/lerp/packaging/builder
+      - name: Build and package lerp-runtime
+        run: |
+          mkdir -p out
+          docker run --rm \
+            -v "$PWD/src:/src:ro" \
+            -v "$PWD/out:/out" \
+            lerp-builder-deps:ubuntu2404 \
+            bash -lc '/src/lerp/packaging/builder/build-runtime.sh && /src/lerp/packaging/builder/package-runtime.sh'
+      - name: Package lerp-desktop
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd
+          OUT_DIR="$PWD/out" ROOT="$PWD/src" LERP_REPO_DIR="$PWD/src/lerp" \
+            bash src/lerp/packaging/builder/package-desktop.sh "${{ steps.ver.outputs.version }}"
+      - name: Package lerp-assets
+        run: |
+          sudo apt-get install -y --no-install-recommends adwaita-icon-theme hicolor-icon-theme unzip
+          mkdir -p assets-src/inter assets-src/mono assets-src/icons
+          curl -fsSL https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip -o /tmp/inter.zip
+          unzip -qo /tmp/inter.zip -d /tmp/inter
+          cp /tmp/inter/Inter.ttc /tmp/inter/InterVariable*.ttf assets-src/inter/ 2>/dev/null || true
+          curl -fsSL https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/JetBrainsMono.tar.xz -o /tmp/jbm.tar.xz
+          tar -xf /tmp/jbm.tar.xz -C assets-src/mono
+          git clone --depth 1 https://github.com/Scrimas/MacOS-Like.git /tmp/macos-like
+          cp -a /tmp/macos-like/MacOS-Like-Dark /tmp/macos-like/MacOS-Like-Light assets-src/icons/
+          OUT_DIR="$PWD/out" INTER_FONT_DIR="$PWD/assets-src/inter" \
+            JETBRAINS_FONT_DIR="$PWD/assets-src/mono" ICONS_USER_DIR="$PWD/assets-src/icons" \
+            bash src/lerp/packaging/builder/package-assets.sh "${{ steps.ver.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundles
+          path: out/
+
+  verify-distros:
+    needs: [build-installer, build-runtime-and-desktop]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu2404
+            image: ubuntu:24.04
+          - name: debian13
+            image: debian:13
+          - name: fedora
+            image: fedora:latest
+          - name: arch
+            image: archlinux:latest
+          - name: tumbleweed
+            image: opensuse/tumbleweed
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Run headless E2E install + Hyprland + Quickshell smoke test
+        run: |
+          mkdir -p staging
+          cp artifacts/installer/* artifacts/bundles/* staging/
+          docker run --rm -v "$PWD/staging:/dist:ro" "${{ matrix.image }}" sh -c '
+            set -eu
+            desktop=$(ls /dist/lerp-desktop-*.tar.zst | head -n 1)
+            assets=$(ls /dist/lerp-assets-*.tar.zst | head -n 1)
+            /dist/lerp-up-x86_64-linux-musl install \
+              --local-runtime /dist/lerp-runtime-x86_64.tar.zst \
+              --local-desktop "$desktop" \
+              --local-assets "$assets" \
+              --profile core --config-mode isolated --yes
+            /dist/lerp-up-x86_64-linux-musl doctor
+            /dist/lerp-up-x86_64-linux-musl uninstall --yes
+          '
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-installer, build-runtime-and-desktop, verify-distros]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+      - name: Generate release-manifest.json
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          rt_sha=$(awk '{print $1}' release-files/lerp-runtime-x86_64.tar.zst.sha256)
+          dt_file=$(basename "$(ls release-files/lerp-desktop-*.tar.zst | head -n 1)")
+          dt_sha=$(awk '{print $1}' "release-files/${dt_file}.sha256")
+          as_file=$(basename "$(ls release-files/lerp-assets-*.tar.zst | head -n 1)")
+          as_sha=$(awk '{print $1}' "release-files/${as_file}.sha256")
+          cat > release-files/release-manifest.json <<EOF
+          {
+            "version": "${ver}",
+            "runtime": {
+              "url": "${base}/lerp-runtime-x86_64.tar.zst",
+              "sha256": "${rt_sha}"
+            },
+            "desktop": {
+              "url": "${base}/${dt_file}",
+              "sha256": "${dt_sha}"
+            },
+            "assets": {
+              "url": "${base}/${as_file}",
+              "sha256": "${as_sha}"
+            }
+          }
+          EOF
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          generate_release_notes: true
