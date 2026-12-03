@@ -104,6 +104,8 @@ if [ "${SKIP_QUICKSHELL:-0}" != 1 ]; then
         -DDISTRIBUTOR="Lerp Runtime" \
         -DDISTRIBUTOR_DEBUGINFO_AVAILABLE=NO \
         -DINSTALL_QML_PREFIX=qml \
+        -DX11=OFF \
+        -DI3=OFF \
         -DCRASH_HANDLER=OFF \
         -DBUILD_TESTING=OFF
     cmake --build "$WORK/quickshell-build" -j"$JOBS"

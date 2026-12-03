@@ -20,6 +20,11 @@ export QSG_DISTANCEFIELD_ANTIALIASING
 MALLOC_CONF=${MALLOC_CONF:-narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:1000}
 export MALLOC_CONF
 
+# Skip 24-bit depth buffer allocations on 2D shell surfaces to save per-window VRAM.
+# Set QSG_NO_DEPTH_BUFFER= (empty) in ~/.config/lerp/env to re-enable if needed.
+QSG_NO_DEPTH_BUFFER=${QSG_NO_DEPTH_BUFFER-1}
+export QSG_NO_DEPTH_BUFFER
+
 uid=$(id -u)
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$uid}
 
