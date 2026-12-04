@@ -16,22 +16,25 @@ Menu bar, Dock, Control Center, Spotlight, notifications, desktop icons, a stand
 
 ## Install
 
-On Arch Linux (and Arch-based distros), run the interactive installer:
+Install the prebuilt multi-distro release on Ubuntu 24.04/26.04, Debian 13, Fedora, Arch Linux, or openSUSE Tumbleweed:
+
+```sh
+curl -fsSL https://github.com/thelerp/lerp/releases/latest/download/install.sh | sh
+```
+
+Preview without making changes (`--dry-run`), or pass flags after `--`:
+
+```sh
+curl -fsSL https://github.com/thelerp/lerp/releases/latest/download/install.sh | sh -s -- --dry-run
+```
+
+On Arch Linux, if you prefer building from source instead of using the prebuilt runtime:
 
 ```sh
 bash <(curl -fsSL https://raw.githubusercontent.com/thelerp/lerp/main/setup.sh)
 ```
 
-Or clone and preview first:
-
-```sh
-git clone https://github.com/thelerp/lerp.git ~/lerp/lerp
-cd ~/lerp/lerp
-./setup.sh --dry-run
-./setup.sh
-```
-
-`setup.sh` handles Arch packages, sibling repos, building `hyprlerp` privately in `~/.local/share/lerp/hyprlerp`, applying configs with automatic backups, and enabling services. For manual non-root installation or other distros, see [`docs/install.md`](docs/install.md).
+For manual non-root installation or cloning locally, see [`docs/install.md`](docs/install.md).
 
 ## Repositories
 
