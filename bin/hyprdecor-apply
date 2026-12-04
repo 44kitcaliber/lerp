@@ -15,7 +15,7 @@ fi
 buttons=0
 if [ -f "$cfg/lerp/config.json" ] && \
    grep -Eq '"trafficLights"[[:space:]]*:[[:space:]]*"flat"' "$cfg/lerp/config.json"; then
-    buttons=1
+    buttons=2
 fi
 
 read_list() {
@@ -36,6 +36,6 @@ read_list() {
 hidden=$(read_list "$cfg/lerp/titlebars-hidden")
 forced=$(read_list "$cfg/lerp/titlebars-forced")
 
-hyprctl eval "hl.config({ plugin = { hyprdecor = { bars = $bars, always = true, height = 28, font_family = \"Inter\", font_size = 13, font_weight = 600, dark_text = \"rgba(ffffffff)\", light_text = \"rgba(000000ff)\", buttons_style = $buttons } } })" >/dev/null 2>&1 || exit 1
+hyprctl eval "hl.config({ plugin = { hyprdecor = { bars = $bars, always = true, height = 28, font_family = \"Inter\", font_size = 10, font_weight = 600, dark_text = \"rgba(ffffffd9)\", light_text = \"rgba(000000d9)\", glyph_per_button = true, buttons_right = false, button_size = 12, button_gap = 8, button_inset = 8, light_close = \"rgba(ff5f57ff)\", dark_close = \"rgba(ff5f57ff)\", light_minimize = \"rgba(febc2eff)\", dark_minimize = \"rgba(febc2eff)\", light_zoom = \"rgba(28c840ff)\", dark_zoom = \"rgba(28c840ff)\", buttons_style = $buttons } } })" >/dev/null 2>&1 || exit 1
 hyprctl eval "hl.plugin.hyprdecor.hidden_for(\"$hidden\")" >/dev/null 2>&1 || exit 1
 hyprctl eval "hl.plugin.hyprdecor.forced_for(\"$forced\")" >/dev/null 2>&1 || exit 1
