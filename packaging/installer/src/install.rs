@@ -140,6 +140,10 @@ pub struct InstallOptions {
     #[arg(long)]
     pub codecs: bool,
 
+    /// Install the Lerp login screen (greetd greeter)
+    #[arg(long)]
+    pub greeter: bool,
+
     /// Print planned actions without modifying the system
     #[arg(long)]
     pub dry_run: bool,
@@ -278,7 +282,7 @@ pub fn run_install_with_context(
     let codec_action = if opts.skip_packages {
         CodecAction::NotNeeded
     } else {
-        codecs::decide_action(distro_key, opts.codecs, opts.yes, io::stdin().is_terminal())
+        codecs::decide_action(distro_key, opts.codecs, opts.yes, can_prompt_interactive())
     };
 
     if opts.dry_run {
@@ -459,6 +463,44 @@ pub fn run_install_with_context(
         }
     }
 
+    let mut greeter_installed = false;
+    let mut show_greeter_followup = false;
+    let greeter_script = paths
+        .prefix
+        .join("releases")
+        .join(&version)
+        .join("desktop/share/lerp/greeter/scripts/install.sh");
+    let greeter_theme = paths
+        .prefix
+        .join("releases")
+        .join(&version)
+        .join("desktop/config/quickshell/LerpGreeter");
+    if !opts.user_only
+        && !opts.skip_session
+        && !paths.is_usr_read_only()
+        && greeter_script.is_file()
+    {
+        let want_greeter = if opts.greeter {
+            true
+        } else if !opts.yes && can_prompt_interactive() {
+            confirm_optional("Install Lerp login screen (greetd greeter)?")?
+        } else {
+            show_greeter_followup = true;
+            false
+        };
+        if want_greeter {
+            install_bundled_greeter(
+                &greeter_script,
+                &greeter_theme,
+                distro_spec,
+                opts.skip_packages,
+                &probe.privilege_elevator,
+                &mut installed_packages,
+            )?;
+            greeter_installed = true;
+        }
+    }
+
     let previous_version = InstallLedger::load(&paths.ledger_path)
         .ok()
         .map(|old| old.version)
@@ -479,6 +521,7 @@ pub fn run_install_with_context(
         runtime_sha256,
         desktop_sha256,
         assets_sha256,
+        greeter_installed,
         updated_at: utc_timestamp_iso(),
     };
     ledger.save_atomic(&paths.ledger_path)?;
@@ -488,6 +531,9 @@ pub fn run_install_with_context(
         if let Some(note) = codecs::followup_note(distro_key) {
             println!("{note}");
         }
+    }
+    if show_greeter_followup {
+        println!("Tip: pass --greeter to also install the Lerp login screen (greetd).");
     }
     Ok(())
 }
@@ -675,6 +721,7 @@ pub fn run_update_with_context(
         runtime_sha256: new_runtime_sha,
         desktop_sha256: new_desktop_sha,
         assets_sha256: new_assets_sha,
+        greeter_installed: old_ledger.greeter_installed,
         updated_at: utc_timestamp_iso(),
     };
     updated.save_atomic(&paths.ledger_path)?;
@@ -800,6 +847,23 @@ pub fn run_uninstall_with_context(
             ledger.version,
             paths.prefix.display()
         ))?;
+    }
+
+    if ledger.greeter_installed {
+        let greeter_script = paths
+            .prefix
+            .join("releases")
+            .join(&ledger.version)
+            .join("desktop/share/lerp/greeter/scripts/install.sh");
+        if greeter_script.is_file() {
+            let status = Command::new("bash")
+                .arg(&greeter_script)
+                .arg("--uninstall")
+                .status();
+            if let Err(e) = status {
+                eprintln!("Warning: failed running greeter uninstall ({e})");
+            }
+        }
     }
 
     let current = paths.prefix.join("current");
@@ -1404,13 +1468,71 @@ fn resolve_active_runtime_dir(prefix: &Path, current_ver: &str) -> Option<PathBu
     None
 }
 
+fn can_prompt_interactive() -> bool {
+    io::stdin().is_terminal() || fs::File::open("/dev/tty").is_ok()
+}
+
+fn has_greetd_binary() -> bool {
+    find_cmd_in_path("greetd").is_some()
+        || Path::new("/usr/sbin/greetd").is_file()
+        || Path::new("/sbin/greetd").is_file()
+}
+
+fn install_bundled_greeter(
+    script_path: &Path,
+    theme_dir: &Path,
+    distro_spec: &DistroSpec,
+    skip_packages: bool,
+    elevator: &PrivilegeElevator,
+    installed_packages: &mut Vec<String>,
+) -> Result<(), String> {
+    if !has_greetd_binary() && !skip_packages {
+        let pkg = vec!["greetd".to_string()];
+        install_host_packages(distro_spec, &pkg, elevator)?;
+        installed_packages.push("greetd".to_string());
+    }
+
+    let mut cmd = Command::new("bash");
+    cmd.arg(script_path);
+    if theme_dir.join("shell.qml").is_file() {
+        cmd.arg("--theme").arg(theme_dir);
+    }
+    if !Path::new("/run/systemd/system").is_dir() {
+        cmd.arg("--no-enable");
+    }
+    let status = cmd
+        .status()
+        .map_err(|e| format!("failed to launch greeter installer {}: {e}", script_path.display()))?;
+    if !status.success() {
+        return Err(format!(
+            "greeter installer failed with status {}",
+            status.code().unwrap_or(1)
+        ));
+    }
+    Ok(())
+}
+
 fn confirm_optional(prompt: &str) -> Result<bool, String> {
+    use std::io::BufRead;
+
     print!("{prompt} [y/N] ");
     io::stdout().flush().map_err(|e| e.to_string())?;
     let mut line = String::new();
-    io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| format!("failed reading confirmation: {e}"))?;
+    if io::stdin().is_terminal() {
+        io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| format!("failed reading confirmation: {e}"))?;
+    } else if let Ok(tty) = fs::File::open("/dev/tty") {
+        let mut reader = io::BufReader::new(tty);
+        reader
+            .read_line(&mut line)
+            .map_err(|e| format!("failed reading confirmation from /dev/tty: {e}"))?;
+    } else {
+        return Err(
+            "non-interactive stdin (cannot prompt); re-run with --yes to confirm automatically"
+                .to_string(),
+        );
+    }
     let ans = line.trim().to_lowercase();
     Ok(ans == "y" || ans == "yes")
 }
@@ -1461,6 +1583,16 @@ fn print_install_plan(plan: &InstallPlan<'_>) {
         "  Codecs:       {}",
         codecs::plan_summary(plan.distro_key, plan.codec_action)
     );
+    let greeter_summary = if plan.opts.user_only || plan.opts.skip_session {
+        "skipped (--user-only / --skip-session)"
+    } else if plan.opts.greeter {
+        "install Lerp login screen (greetd)"
+    } else if !plan.opts.yes && can_prompt_interactive() {
+        "interactive [y/N] prompt (greetd greeter)"
+    } else {
+        "skipped (pass --greeter to install)"
+    };
+    println!("  Greeter:      {greeter_summary}");
 
     if let Some((rt, sha)) = plan.runtime_input {
         println!(
@@ -1679,6 +1811,7 @@ mod tests {
             skip_packages: true,
             skip_session: false,
             codecs: false,
+            greeter: false,
             dry_run: true,
             yes: true,
         };
@@ -1810,6 +1943,7 @@ mod tests {
             skip_packages: true,
             skip_session: true,
             codecs: false,
+            greeter: false,
             dry_run: false,
             yes: true,
         };
@@ -1912,6 +2046,7 @@ mod tests {
             skip_packages: true,
             skip_session: true,
             codecs: false,
+            greeter: false,
             dry_run: false,
             yes: true,
         };
@@ -2051,6 +2186,7 @@ mod tests {
             skip_packages: true,
             skip_session: true,
             codecs: false,
+            greeter: false,
             dry_run: false,
             yes: true,
         };

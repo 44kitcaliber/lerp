@@ -150,7 +150,7 @@ if [ "${SKIP_XDPH:-0}" != 1 ]; then
         /usr/include/spa-0.2/spa/pod/dynamic.h > "$WORK/spa-override/spa/pod/dynamic.h"
 
     cmake_configure_once "$WORK/xdph-src" "$WORK/xdph-build" \
-        -DCMAKE_CXX_FLAGS="${ARCH_FLAGS} -isystem $WORK/spa-override" \
+        -DCMAKE_CXX_FLAGS="${ARCH_FLAGS} -I$WORK/spa-override" \
         -DCMAKE_INSTALL_PREFIX="$PREFIX" \
         -DCMAKE_INSTALL_LIBDIR=lib \
         -DCMAKE_INSTALL_LIBEXECDIR=libexec

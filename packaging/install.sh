@@ -112,8 +112,22 @@ for arg in "$@"; do
     esac
 done
 
-if [ "$has_source" -eq 0 ] && [ -z "$LOCAL_DIR" ]; then
-    exec "$bin_path" install --manifest "$RELEASE_BASE/release-manifest.json" "$@"
-fi
+run_installer() {
+    if [ ! -t 0 ] && ( : < /dev/tty ) 2>/dev/null; then
+        "$bin_path" install "$@" < /dev/tty
+    else
+        "$bin_path" install "$@"
+    fi
+}
 
-exec "$bin_path" install "$@"
+if [ "$has_source" -eq 0 ]; then
+    if [ -z "$LOCAL_DIR" ]; then
+        run_installer --manifest "$RELEASE_BASE/release-manifest.json" "$@"
+    elif [ -f "$LOCAL_DIR/release-manifest.json" ]; then
+        run_installer --manifest "$LOCAL_DIR/release-manifest.json" "$@"
+    else
+        run_installer "$@"
+    fi
+else
+    run_installer "$@"
+fi

@@ -79,6 +79,19 @@ Plugins = plugins
 QmlImports = qml
 EOF
 
+if [ -d "$STAGE/qml/LerpFiles" ]; then
+    cat > "$STAGE/qml/LerpFiles/qt.conf" <<'EOF'
+[Paths]
+Prefix = ../..
+Libraries = lib
+Plugins = plugins
+QmlImports = qml
+EOF
+fi
+
+[ -f "$STAGE/plugins/platforms/libqoffscreen.so" ] || die "Qt offscreen platform plugin missing from $STAGE/plugins/platforms"
+[ -f "$STAGE/plugins/imageformats/libqsvg.so" ] || die "Qt SVG imageformat plugin missing from $STAGE/plugins/imageformats"
+
 step "2. Copying GCC 15 fallback compiler runtime"
 for libname in libstdc++.so.6 libgcc_s.so.1 libgomp.so.1; do
     src_lib=$(gcc-15 -print-file-name="$libname")
@@ -202,7 +215,9 @@ missing=0
 for bin in "$STAGE/bin/Hyprland" "$STAGE/bin/start-hyprland" "$STAGE/bin/hyprctl" \
            "$STAGE/bin/qs" "$STAGE/bin/lerp-dev" "$STAGE/bin/awww" "$STAGE/bin/cliphist" \
            "$STAGE/libexec/xdg-desktop-portal-hyprland" "$STAGE/lib/hyprdecor/hyprdecor.so" \
-           "$STAGE/qml/SettingsCore/libsettingscoreplugin.so"; do
+           "$STAGE/qml/SettingsCore/libsettingscoreplugin.so" \
+           "$STAGE/qml/LerpFiles/liblerpfilesplugin.so" \
+           "$STAGE/qml/LerpFiles/lerp-icon-cache"; do
     [ -e "$bin" ] || continue
     if ldd "$bin" 2>&1 | grep -q 'not found'; then
         echo "MISSING LIB in $bin:" >&2

@@ -51,6 +51,8 @@ pub struct InstallLedger {
     #[serde(default)]
     pub assets_sha256: Option<String>,
     #[serde(default)]
+    pub greeter_installed: bool,
+    #[serde(default)]
     pub updated_at: String,
 }
 
@@ -223,6 +225,7 @@ mod tests {
             runtime_sha256: Some("aaa".to_string()),
             desktop_sha256: Some("bbb".to_string()),
             assets_sha256: Some("ccc".to_string()),
+            greeter_installed: true,
             updated_at: "2026-12-02T12:00:00Z".to_string(),
         };
 

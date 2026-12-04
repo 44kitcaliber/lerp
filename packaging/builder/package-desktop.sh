@@ -16,8 +16,16 @@ mkdir -p "$STAGE"/{config/quickshell,config/fontconfig/conf.d,config/hypr/conf.d
 cp -a "$ROOT/core/qml/LerpCore" "$STAGE/share/lerp/qml/"
 cp -a "$ROOT/core/bin/." "$STAGE/bin/"
 
-# Mac shell (Mac, LerpSettings, LerpLock)
-for shell in Mac LerpSettings LerpLock; do
+# Opt-in greetd greeter backend + installer
+if [ -d "$ROOT/greeter/qml/LerpGreeterBackend" ]; then
+    mkdir -p "$STAGE/share/lerp/greeter"
+    for sub in qml config bin scripts; do
+        [ -d "$ROOT/greeter/$sub" ] && cp -a "$ROOT/greeter/$sub" "$STAGE/share/lerp/greeter/"
+    done
+fi
+
+# Mac shell (Mac, LerpSettings, LerpLock, LerpGreeter)
+for shell in Mac LerpSettings LerpLock LerpGreeter; do
     [ -d "$ROOT/mac/config/quickshell/$shell" ] && cp -a "$ROOT/mac/config/quickshell/$shell" "$STAGE/config/quickshell/"
 done
 

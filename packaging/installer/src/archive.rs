@@ -48,9 +48,41 @@ pub fn http_get_bytes(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("HTTP GET {url} failed: {e}"))?;
     resp.body_mut()
         .with_config()
-        .limit(256 * 1024 * 1024)
+        .limit(64 * 1024 * 1024)
         .read_to_vec()
         .map_err(|e| format!("failed reading HTTP body from {url}: {e}"))
+}
+
+pub fn http_download_file(url: &str, dest: &Path) -> Result<(), String> {
+    let mut resp = http_agent()
+        .get(url)
+        .header("User-Agent", "lerp-up/0.1")
+        .call()
+        .map_err(|e| format!("HTTP GET {url} failed: {e}"))?;
+    let parent = dest
+        .parent()
+        .ok_or_else(|| format!("download path has no parent: {}", dest.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    let tmp = parent.join(format!(
+        ".{}.part.{}",
+        dest.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("download"),
+        std::process::id()
+    ));
+    let mut out = File::create(&tmp)
+        .map_err(|e| format!("failed to create {}: {e}", tmp.display()))?;
+    let mut reader = resp.body_mut().as_reader();
+    if let Err(e) = std::io::copy(&mut reader, &mut out) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("failed downloading {url}: {e}"));
+    }
+    drop(out);
+    fs::rename(&tmp, dest).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("failed moving {} to {}: {e}", tmp.display(), dest.display())
+    })
 }
 
 pub fn load_manifest(source: &str) -> Result<(Manifest, Option<PathBuf>), String> {
@@ -108,11 +140,7 @@ pub fn resolve_artifact(
             .unwrap_or(kind);
         let dest = download_dir.join(filename);
         if !dry_run {
-            fs::create_dir_all(download_dir)
-                .map_err(|e| format!("failed to create {}: {e}", download_dir.display()))?;
-            let bytes = http_get_bytes(&art.url)?;
-            fs::write(&dest, &bytes)
-                .map_err(|e| format!("failed to write {}: {e}", dest.display()))?;
+            http_download_file(&art.url, &dest)?;
         }
         return Ok(Some((dest, art.sha256.clone())));
     }
