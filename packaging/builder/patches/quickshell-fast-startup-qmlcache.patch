@@ -1,0 +1,208 @@
+diff --git a/src/core/generation.cpp b/src/core/generation.cpp
+index ad5dca2..9ceb468 100644
+--- a/src/core/generation.cpp
++++ b/src/core/generation.cpp
+@@ -38,7 +38,7 @@ static QHash<const QQmlEngine*, EngineGeneration*> g_generations; // NOLINT
+ EngineGeneration::EngineGeneration(const QDir& rootPath, QmlScanner scanner)
+     : rootPath(rootPath)
+     , scanner(std::move(scanner))
+-    , urlInterceptor(this->rootPath)
++    , urlInterceptor(this->rootPath, this->scanner.fileIntercepts)
+     , interceptNetFactory(this->rootPath, this->scanner.fileIntercepts)
+     , engine(new QQmlEngine()) {
+ 	g_generations.insert(this->engine, this);
+diff --git a/src/core/qsintercept.cpp b/src/core/qsintercept.cpp
+index 6687681..78bc021 100644
+--- a/src/core/qsintercept.cpp
++++ b/src/core/qsintercept.cpp
+@@ -51,21 +51,46 @@ QUrl QsUrlInterceptor::intercept(
+ 		// Some types such as Image take into account where they are loading from, and force
+ 		// asynchronous loading over a network. qs: is considered to be over a network.
+ 		// In those cases we want to return a file:// url so asynchronous loading is not forced.
+-		if (type == QQmlAbstractUrlInterceptor::DataType::UrlString) {
+-			// Qt.resolvedUrl and context->resolvedUrl can use this on qml files, in which
+-			// case we want to keep the intercept, otherwise objects created from those paths
+-			// will not be able to use singletons.
+-			if (path.endsWith(".qml")) return url;
+-
++		// Return file:// for unmodified QML/JS/qmldir/URL files so Qt's QML disk cache (.qmlc/.jsc)
++		// caches them consistently; synthesized qmldir and preprocessed files remain routed through qs:.
++		if ((type == QQmlAbstractUrlInterceptor::DataType::UrlString
++		     || type == QQmlAbstractUrlInterceptor::DataType::QmlFile
++		     || type == QQmlAbstractUrlInterceptor::DataType::JavaScriptFile
++		     || type == QQmlAbstractUrlInterceptor::DataType::QmldirFile)
++		    && !this->fileIntercepts.contains(path))
++		{
+ 			auto newUrl = url;
+ 			newUrl.setScheme("file");
+-			// above check asserts path starts with /qs/
+ 			newUrl.setPath(path);
+ 			qCDebug(logQsIntercept) << "Rewrote intercept" << url << "to" << newUrl;
+ 			return newUrl;
+ 		}
+ 	}
+ 
++	if (url.scheme() == "file"
++	    && (type == QQmlAbstractUrlInterceptor::DataType::QmldirFile
++	        || type == QQmlAbstractUrlInterceptor::DataType::QmlFile))
++	{
++		const auto path = url.path();
++		auto it = this->fileIntercepts.constFind(path);
++		if (it != this->fileIntercepts.constEnd()) {
++			// For directory qmldir lookups, only divert to qs: when the synthesized
++			// qmldir actually declares a singleton or internal type; otherwise let
++			// Qt resolve normal file:// components synchronously without QNetworkReply.
++			if (type == QQmlAbstractUrlInterceptor::DataType::QmldirFile
++			    && !it.value().contains("singleton ")
++			    && !it.value().contains("internal "))
++			{
++				return url;
++			}
++			auto newUrl = url;
++			newUrl.setScheme("qs");
++			newUrl.setPath(path);
++			qCDebug(logQsIntercept) << "Rewrote file intercept" << url << "to" << newUrl;
++			return newUrl;
++		}
++	}
++
+ 	return url;
+ }
+ 
+diff --git a/src/core/qsintercept.hpp b/src/core/qsintercept.hpp
+index c3d8b55..60b858e 100644
+--- a/src/core/qsintercept.hpp
++++ b/src/core/qsintercept.hpp
+@@ -16,12 +16,18 @@ QS_DECLARE_LOGGING_CATEGORY(logQsIntercept);
+ 
+ class QsUrlInterceptor: public QQmlAbstractUrlInterceptor {
+ public:
+-	explicit QsUrlInterceptor(const QDir& configRoot): configRoot(configRoot) {}
++	QsUrlInterceptor(
++	    const QDir& configRoot,
++	    const QHash<QString, QString>& fileIntercepts
++	)
++	    : configRoot(configRoot)
++	    , fileIntercepts(fileIntercepts) {}
+ 
+ 	QUrl intercept(const QUrl& originalUrl, QQmlAbstractUrlInterceptor::DataType type) override;
+ 
+ private:
+ 	QDir configRoot;
++	const QHash<QString, QString>& fileIntercepts;
+ };
+ 
+ class QsInterceptDataReply: public QNetworkReply {
+diff --git a/src/core/rootwrapper.cpp b/src/core/rootwrapper.cpp
+index 1e75819..79bbcbf 100644
+--- a/src/core/rootwrapper.cpp
++++ b/src/core/rootwrapper.cpp
+@@ -99,8 +99,12 @@ void RootWrapper::reloadGraph(bool hard) {
+ 	generation->wrapper = this;
+ 
+ 	QUrl url;
+-	url.setScheme("qs");
+-	url.setPath("@/qs/" % rootFile.fileName());
++	if (!generation->scanner.fileIntercepts.contains(this->rootPath)) {
++		url = QUrl::fromLocalFile(this->rootPath);
++	} else {
++		url.setScheme("qs");
++		url.setPath("@/qs/" % rootFile.fileName());
++	}
+ 	auto component = QQmlComponent(generation->engine, url);
+ 
+ 	if (!component.isReady()) {
+diff --git a/src/core/scan.cpp b/src/core/scan.cpp
+index 9f33302..6b55ae5 100644
+--- a/src/core/scan.cpp
++++ b/src/core/scan.cpp
+@@ -15,6 +15,7 @@
+ #include <qloggingcategory.h>
+ #include <qpair.h>
+ #include <qstring.h>
++#include <qtenvironmentvariables.h>
+ #include <qtextstream.h>
+ 
+ #include "logcat.hpp"
+@@ -26,7 +27,10 @@ bool QmlScanner::readAndHashFile(const QString& path, QByteArray& data) {
+ 	auto file = QFile(path);
+ 	if (!file.open(QFile::ReadOnly)) return false;
+ 	data = file.readAll();
+-	this->fileHashes.insert(path, QCryptographicHash::hash(data, QCryptographicHash::Md5));
++	static const bool noWatch = qEnvironmentVariableIntValue("QS_NO_WATCH") == 1;
++	if (!noWatch) {
++		this->fileHashes.insert(path, QCryptographicHash::hash(data, QCryptographicHash::Md5));
++	}
+ 	return true;
+ }
+ 
+@@ -145,7 +149,8 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
+ 	QString overrideText;
+ 	bool isOverridden = false;
+ 
+-	auto& pragmaEngine = *QmlScanner::preprocEngine();
++	const bool hasPreproc = fileData.contains("//@ if");
++	QJSEngine* pragmaEngine = hasPreproc ? QmlScanner::preprocEngine() : nullptr;
+ 
+ 	auto postError = [&, this](QString error) {
+ 		this->scanErrors.append({.file = path, .message = std::move(error), .line = lineNum});
+@@ -198,9 +203,14 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
+ 			}
+ 		}
+ 
++		if (!hasPreproc) {
++			if (!inHeader) break;
++			continue;
++		}
++
+ 		if (line.startsWith("//@ if ")) {
+ 			auto code = line.sliced(7);
+-			auto value = pragmaEngine.evaluate(code, path, 1234);
++			auto value = pragmaEngine->evaluate(code, path, 1234);
+ 			bool mask = true;
+ 
+ 			if (value.isError()) {
+@@ -226,8 +236,10 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
+ 			}
+ 		}
+ 
+-		if (!hideMask && sourceMasked) overrideText.append("// MASKED: " % rawLine % '\n');
+-		else overrideText.append(rawLine % '\n');
++		if (hasPreproc) {
++			if (!hideMask && sourceMasked) overrideText.append("// MASKED: " % rawLine % '\n');
++			else overrideText.append(rawLine % '\n');
++		}
+ 
+ 	next:;
+ 	}
+diff --git a/src/launch/launch.cpp b/src/launch/launch.cpp
+index 3044d46..83d942b 100644
+--- a/src/launch/launch.cpp
++++ b/src/launch/launch.cpp
+@@ -230,16 +230,16 @@ int launch(const LaunchArgs& args, char** argv) {
+ 		}
+ 	}
+ 
+-	// The qml engine currently refuses to cache non file (qsintercept) paths.
+-
+-	// if (auto* cacheDir = QsPaths::instance()->cacheDir()) {
+-	// 	auto qmlCacheDir = cacheDir->filePath("qml-engine-cache");
+-	// 	qputenv("QML_DISK_CACHE_PATH", qmlCacheDir.toLocal8Bit());
+-	//
+-	// 	if (!qEnvironmentVariableIsSet("QML_DISK_CACHE")) {
+-	// 		qputenv("QML_DISK_CACHE", "aot,qmlc");
+-	// 	}
+-	// }
++	if (!qEnvironmentVariableIsSet("QML_DISK_CACHE")) {
++		auto qmlCacheDir = QsPaths::instance()->shellCacheDir().filePath("qml-engine-cache");
++		if (!qmlCacheDir.isEmpty()) {
++			QDir().mkpath(qmlCacheDir);
++			if (!qEnvironmentVariableIsSet("QML_DISK_CACHE_PATH")) {
++				qputenv("QML_DISK_CACHE_PATH", qmlCacheDir.toLocal8Bit());
++			}
++			qputenv("QML_DISK_CACHE", "aot,qmlc");
++		}
++	}
+ 
+ 	// While the simple animation driver can lead to better animations in some cases,
+ 	// it also can cause excessive repainting at excessively high framerates which can

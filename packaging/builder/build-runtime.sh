@@ -93,6 +93,10 @@ if [ "${SKIP_QUICKSHELL:-0}" != 1 ]; then
     step "Building quickshell 0.3.2"
     clone_pinned https://git.outfoxxed.me/quickshell/quickshell.git \
         "$WORK/quickshell-src" 9b0f339b19057f4731bf3b48293307d7ef241671
+    for p in "$(dirname -- "${BASH_SOURCE[0]}")"/patches/quickshell-*.patch; do
+        [ -f "$p" ] || continue
+        git -C "$WORK/quickshell-src" apply "$p"
+    done
 
     cmake_configure_once "$WORK/quickshell-src" "$WORK/quickshell-build" \
         -DCMAKE_CXX_FLAGS="$ARCH_FLAGS" \
