@@ -70,6 +70,22 @@ export XDG_CURRENT_DESKTOP=Hyprland
 export XDG_SESSION_DESKTOP=Hyprland
 export QT_QPA_PLATFORM=wayland
 
+# Fall back to C.UTF-8 if the active locale is missing or non-UTF-8.
+if command -v locale >/dev/null 2>&1; then
+    _lerp_loc_err=$(locale charmap 2>&1 >/dev/null || true)
+    _lerp_charmap=$(locale charmap 2>/dev/null || true)
+    case "$_lerp_charmap" in
+        UTF-8|utf8|UTF8)
+            if [ -n "$_lerp_loc_err" ]; then
+                export LC_ALL=C.UTF-8 LANG=C.UTF-8
+            fi
+            ;;
+        *)
+            export LC_ALL=C.UTF-8 LANG=C.UTF-8
+            ;;
+    esac
+fi
+
 if [ -z "${{XCURSOR_THEME:-}}" ] && {{ [ -d "${{XDG_DATA_HOME:-$HOME/.local/share}}/icons/MacOS-Like-Dark" ] || [ -d "$HOME/.local/share/icons/MacOS-Like-Dark" ] || [ -d "/usr/share/icons/MacOS-Like-Dark" ]; }}; then
     export XCURSOR_THEME=MacOS-Like-Dark
     export HYPRCURSOR_THEME=MacOS-Like-Dark

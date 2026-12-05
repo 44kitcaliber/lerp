@@ -109,6 +109,20 @@ export_session_defaults() {
     export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-Hyprland}"
     export XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-Hyprland}"
     export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland}"
+    if command -v locale >/dev/null 2>&1; then
+        _lerp_loc_err=$(locale charmap 2>&1 >/dev/null || true)
+        _lerp_charmap=$(locale charmap 2>/dev/null || true)
+        case "$_lerp_charmap" in
+            UTF-8|utf8|UTF8)
+                if [ -n "$_lerp_loc_err" ]; then
+                    export LC_ALL=C.UTF-8 LANG=C.UTF-8
+                fi
+                ;;
+            *)
+                export LC_ALL=C.UTF-8 LANG=C.UTF-8
+                ;;
+        esac
+    fi
 }
 
 load_env_file() {
