@@ -750,6 +750,61 @@ impl ProbeReport {
     }
 }
 
+pub fn detect_vm_from(dmi: &str, cpuinfo: &str) -> Option<&'static str> {
+    let lower = dmi.to_ascii_lowercase();
+    for (needle, label) in [
+        ("qemu", "QEMU/KVM"),
+        ("kvm", "QEMU/KVM"),
+        ("bochs", "QEMU/Bochs"),
+        ("vmware", "VMware"),
+        ("virtualbox", "VirtualBox"),
+        ("vbox", "VirtualBox"),
+        ("parallels", "Parallels"),
+        ("hyper-v", "Hyper-V"),
+        ("virtual machine", "Virtual Machine"),
+        ("xen", "Xen"),
+        ("bhyve", "bhyve"),
+        ("utm", "UTM"),
+        ("apple virtualization", "Apple Virtualization"),
+    ] {
+        if lower.contains(needle) {
+            return Some(label);
+        }
+    }
+    for line in cpuinfo.lines() {
+        if let Some(rest) = line.strip_prefix("flags").or_else(|| line.strip_prefix("Flags")) {
+            if rest.split_whitespace().any(|tok| tok == "hypervisor") {
+                return Some("Hypervisor");
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_vm() -> Option<&'static str> {
+    if let Ok(v) = env::var("LERP_VM") {
+        if v == "1" {
+            return Some("forced via LERP_VM=1");
+        }
+        if v == "0" {
+            return None;
+        }
+    }
+    let mut dmi = String::new();
+    for path in [
+        "/sys/class/dmi/id/product_name",
+        "/sys/class/dmi/id/sys_vendor",
+        "/sys/class/dmi/id/board_vendor",
+    ] {
+        if let Ok(s) = fs::read_to_string(path) {
+            dmi.push_str(&s);
+            dmi.push(' ');
+        }
+    }
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    detect_vm_from(&dmi, &cpuinfo)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,5 +906,22 @@ ID_LIKE="debian"
             Some("GLIBCXX_3.4.33")
         );
         assert_eq!(scan_max_glibcxx(b"no symbols here"), None);
+    }
+
+    #[test]
+    fn vm_detection_matches_dmi_and_cpuinfo() {
+        assert_eq!(
+            detect_vm_from("Standard PC (Q35 + ICH9, 2009) QEMU ", ""),
+            Some("QEMU/KVM")
+        );
+        assert_eq!(detect_vm_from("VMware Virtual Platform", ""), Some("VMware"));
+        assert_eq!(
+            detect_vm_from("ThinkPad X1", "flags\t: fpu vme hypervisor avx2\n"),
+            Some("Hypervisor")
+        );
+        assert_eq!(
+            detect_vm_from("MS-7D75 Micro-Star", "flags\t: fpu vme avx2\n"),
+            None
+        );
     }
 }

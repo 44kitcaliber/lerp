@@ -24,4 +24,37 @@ for key, field in pairs({
     end
 end
 
+local function detect_vm()
+    local env = os.getenv("LERP_VM")
+    if env == "1" then return true end
+    if env == "0" then return false end
+
+    local function read_lower(path)
+        local f = io.open(path, "r")
+        if not f then return "" end
+        local text = (f:read("a") or ""):lower()
+        f:close()
+        return text
+    end
+
+    local dmi = read_lower("/sys/class/dmi/id/product_name")
+        .. " " .. read_lower("/sys/class/dmi/id/sys_vendor")
+        .. " " .. read_lower("/sys/class/dmi/id/board_vendor")
+    for _, marker in ipairs({
+        "qemu", "kvm", "bochs", "vmware", "virtualbox", "vbox",
+        "parallels", "xen", "hyper-v", "virtual machine", "bhyve",
+        "utm", "apple virtualization",
+    }) do
+        if dmi:find(marker, 1, true) then return true end
+    end
+
+    local cpuinfo = read_lower("/proc/cpuinfo")
+    if cpuinfo:find("flags%s*:[^\n]*%f[%w]hypervisor%f[%W]") then
+        return true
+    end
+    return false
+end
+
+Paths.is_vm = detect_vm()
+
 return Paths

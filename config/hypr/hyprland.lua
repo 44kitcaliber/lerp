@@ -76,7 +76,7 @@ hl.bind("SUPER + SHIFT + B", hl.dsp.global("lerp:bar-toggle"))
 hl.config({
     cursor = {
         no_warps = true,
-        no_hardware_cursors = 2, -- auto (enables direct scanout; falls back on NVIDIA mGPU/VRR)
+        no_hardware_cursors = Paths.is_vm and true or 2, -- software cursor in VMs; auto on bare metal
     },
     misc = {
         focus_on_activate = true,
@@ -92,8 +92,8 @@ hl.config({
     },
 })
 
--- Only hyprlerp exposes this key; stock Hyprland returns nil.
-local liquid = hl.get_config("decoration.lerp_liquid.enabled") ~= nil
+-- Only hyprlerp exposes this key; skip heavy Liquid Glass refraction passes inside VMs.
+local liquid = (not Paths.is_vm) and hl.get_config("decoration.lerp_liquid.enabled") ~= nil
 if liquid then
     local liquid_cfg = {
         bezel_width = 36,

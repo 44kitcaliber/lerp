@@ -4,8 +4,8 @@ use crate::archive::{
 use crate::codecs::{self, CodecAction};
 use crate::config_sync::{restore_backup_snapshot, sync_desktop_configs};
 use crate::distro::{
-    detect_privilege_elevator, find_cmd_in_path, is_usr_read_only, probe_system, PrivilegeElevator,
-    ProbeReport, SelinuxMode,
+    detect_privilege_elevator, detect_vm, find_cmd_in_path, is_usr_read_only, probe_system,
+    PrivilegeElevator, ProbeReport, SelinuxMode,
 };
 use crate::fs_ops::{
     atomic_symlink, atomic_write_file, ensure_dir_writable, install_elevated_file,
@@ -410,6 +410,14 @@ pub fn run_install_with_context(
         refresh_fontconfig_cache(paths.run_fc_cache);
     }
 
+    if let Some(vm_name) = detect_vm() {
+        if seed_vm_shell_defaults(&paths.config_home)? {
+            println!(
+                "Detected virtual machine ({vm_name}): applied lite visual defaults (switch anytime in Lerp Settings)."
+            );
+        }
+    }
+
     record_user_portal_files(paths, &mut installed_files)?;
 
     if !opts.user_only && !opts.skip_session {
@@ -702,6 +710,14 @@ pub fn run_update_with_context(
 
     if fonts_updated {
         refresh_fontconfig_cache(paths.run_fc_cache);
+    }
+
+    if let Some(vm_name) = detect_vm() {
+        if seed_vm_shell_defaults(&paths.config_home)? {
+            println!(
+                "Detected virtual machine ({vm_name}): applied lite visual defaults (switch anytime in Lerp Settings)."
+            );
+        }
     }
 
     record_user_portal_files(paths, &mut installed_files)?;
@@ -1435,8 +1451,17 @@ fn install_apt_ghostty(probe: &ProbeReport, download_dir: &Path) -> Result<(), S
         fs::write(&deb_path, &deb_bytes)
             .map_err(|e| format!("failed to write {}: {e}", deb_path.display()))?;
     }
-    let deb_str = deb_path.to_string_lossy();
-    run_elevated_cmd(
+    // Stage a world-readable copy in /tmp so apt's `_apt` user can read it without warning.
+    let tmp_deb = PathBuf::from(format!("/tmp/lerp-ghostty-{}.deb", std::process::id()));
+    fs::copy(&deb_path, &tmp_deb)
+        .map_err(|e| format!("failed to stage {}: {e}", tmp_deb.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_deb, fs::Permissions::from_mode(0o644));
+    }
+    let deb_str = tmp_deb.to_string_lossy();
+    let res = run_elevated_cmd(
         &probe.privilege_elevator,
         "env",
         &[
@@ -1447,7 +1472,34 @@ fn install_apt_ghostty(probe: &ProbeReport, download_dir: &Path) -> Result<(), S
             "--no-install-recommends",
             &deb_str,
         ],
-    )
+    );
+    let _ = fs::remove_file(&tmp_deb);
+    res
+}
+
+fn seed_vm_shell_defaults(config_home: &Path) -> Result<bool, String> {
+    let cfg_path = config_home.join("lerp/config.json");
+    if cfg_path.exists() {
+        return Ok(false);
+    }
+    let payload = concat!(
+        "{\n",
+        "  \"schemaVersion\": 4,\n",
+        "  \"glass\": {\n",
+        "    \"enabled\": true,\n",
+        "    \"style\": \"frost\",\n",
+        "    \"blurEnabled\": false,\n",
+        "    \"liquid\": 0.0,\n",
+        "    \"liveWindows\": false\n",
+        "  },\n",
+        "  \"bar\": {\n",
+        "    \"profile\": \"lite\",\n",
+        "    \"reduceMotion\": true\n",
+        "  }\n",
+        "}\n"
+    );
+    atomic_write_file(&cfg_path, payload.as_bytes(), Some(0o644))?;
+    Ok(true)
 }
 
 fn flip_current_symlink(prefix: &Path, target: &Path) -> Result<(), String> {

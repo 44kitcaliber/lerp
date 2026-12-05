@@ -1,4 +1,9 @@
 -- Layout, decoration, animations and render switches.
+local home = os.getenv("HOME") or ""
+local config_home = os.getenv("XDG_CONFIG_HOME") or (home .. "/.config")
+local hypr_dir = os.getenv("LERP_HYPR_CONFIG_DIR") or (config_home .. "/hypr")
+local Paths = dofile(hypr_dir .. "/lerp-paths.lua")
+local fx = not Paths.is_vm
 
 hl.config({
     general = {
@@ -14,14 +19,14 @@ hl.config({
         rounding = 22,
         rounding_power = 2,
         shadow = {
-            enabled = true,
+            enabled = fx,
             range = 18,
             render_power = 2,
             offset = { 0, 4 },
             color = "rgba(00000038)",
         },
         blur = {
-            enabled = true,
+            enabled = fx,
             size = 7,
             passes = 2,
             new_optimizations = true,
@@ -29,7 +34,7 @@ hl.config({
         },
     },
     animations = {
-        enabled = true,
+        enabled = fx,
     },
     render = {
         -- Color management is disabled; per-monitor cm options are omitted.
