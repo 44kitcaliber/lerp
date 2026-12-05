@@ -29,23 +29,44 @@ if [ "$head" != "$fork_commit" ]; then
     echo "warning: $src is at $head, lock pins $fork_commit (building the checkout as is)" >&2
 fi
 
+cpus=$(nproc)
+jobs=${LERP_BUILD_JOBS:-$(( cpus > 4 ? cpus / 2 : 2 ))}
+nice_cmd=""
+command -v nice >/dev/null 2>&1 && nice_cmd="nice -n 19"
+command -v ionice >/dev/null 2>&1 && nice_cmd="$nice_cmd ionice -c 3"
+
+extra_cmake=""
+if command -v ccache >/dev/null 2>&1; then
+    extra_cmake="$extra_cmake -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+fi
+if command -v mold >/dev/null 2>&1; then
+    extra_cmake="$extra_cmake -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold"
+fi
+
 if [ "$test" = 1 ]; then
     # Debug turns on BUILD_TESTING upstream: hyprtester, gtests, coverage.
     # Its own build directory, never installed.
-    cmake -S "$src" -B "$src/build-lerp-test" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNO_HYPRPM=ON -DNO_UWSM=ON
-    cmake --build "$src/build-lerp-test" -j"$(nproc)"
+    # shellcheck disable=SC2086
+    cmake -S "$src" -B "$src/build-lerp-test" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNO_HYPRPM=ON -DNO_UWSM=ON $extra_cmake
+    # shellcheck disable=SC2086
+    $nice_cmd ninja -C "$src/build-lerp-test" -j"$jobs" -l"${jobs}.0"
     echo "test build ready in $src/build-lerp-test"
     exit 0
 fi
 
 cxx_flags=${HYPRLERP_CXX_FLAGS:--march=native}
-cmake -S "$src" -B "$build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_CXX_FLAGS="$cxx_flags" \
-    -DCMAKE_INSTALL_PREFIX="$prefix" \
-    -DNO_HYPRPM=ON \
-    -DNO_UWSM=ON
-cmake --build "$build" -j"$(nproc)"
+if [ ! -f "$build/CMakeCache.txt" ] || [ "${HYPRLERP_RECONFIGURE:-0}" = 1 ]; then
+    # shellcheck disable=SC2086
+    cmake -S "$src" -B "$build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_FLAGS="$cxx_flags" \
+        -DCMAKE_INSTALL_PREFIX="$prefix" \
+        -DNO_HYPRPM=ON \
+        -DNO_UWSM=ON \
+        $extra_cmake
+fi
+# shellcheck disable=SC2086
+$nice_cmd ninja -C "$build" -j"$jobs" -l"${jobs}.0"
 
 # The running session executes from $prefix, so never write into it: install
 # into a fresh directory and swap it in by rename. The running compositor keeps
