@@ -1,0 +1,100 @@
+name: Bug Report
+description: Report a bug in Hyprland config, session launch, portals, themes, or CLI helpers.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please fill out all required fields. Issues with missing version info, no reproduction steps, or screenshots of terminal logs may be closed without investigation.
+        If this is a shell UI bug (Menu Bar, Dock, Control Center, Settings, Alt-Tab), open it in `thelerp/mac` instead.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing open and closed issues and this is not a duplicate.
+          required: true
+        - label: I tested on the latest release or `nightly` build.
+          required: true
+        - label: I reproduced this without custom `99-local.lua` overrides or third-party plugins.
+          required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Hyprland Lua config
+        - Session launch / Wayland / Portals
+        - Themes / Fonts / Wallpapers
+        - CLI helpers (`lerp-*`)
+        - Packaging / Runtime bundle
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: distro
+    attributes:
+      label: Distribution
+      options:
+        - Arch Linux (or derivative)
+        - Debian 13 (Trixie)
+        - Ubuntu 24.04 / 26.04
+        - Fedora
+        - openSUSE Tumbleweed
+        - Other (mention in details)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: hardware
+    attributes:
+      label: Graphics / Environment
+      options:
+        - Bare metal - AMD
+        - Bare metal - Intel
+        - Bare metal - NVIDIA
+        - Bare metal - Hybrid (Intel/AMD + NVIDIA)
+        - Virtual Machine (QEMU/KVM, VirtualBox, VMware)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Lerp version or commit
+      description: Release tag (e.g. `nightly`), version from `~/.local/state/lerp/ledger.json`, or `git rev-parse --short HEAD`.
+      placeholder: "e.g., nightly (abc4c94) or v0.1.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened vs expected behavior
+      placeholder: Describe what happened and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start Lerp session
+        2. Run or press ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics and logs
+      description: Paste `lerp-up doctor` output and relevant lines from `~/.local/state/lerp/Lerp.log` or `autostart.log` as text (do not upload screenshots of terminal text). Strip personal paths or secrets.
+      render: text
+    validations:
+      required: true

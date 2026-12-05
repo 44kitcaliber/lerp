@@ -1,0 +1,62 @@
+name: Install / Packaging Issue
+description: Report a problem with `install.sh`, `lerp-up`, distro packages, or updates/uninstall.
+title: "[Install]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Paste full terminal output as text rather than screenshots so errors are searchable.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not already reported.
+          required: true
+        - label: I ran `lerp-up doctor` (if the binary installed) and included its output below.
+          required: true
+
+  - type: dropdown
+    id: distro
+    attributes:
+      label: Distribution
+      options:
+        - Arch Linux (or derivative)
+        - Debian 13 (Trixie)
+        - Ubuntu 24.04
+        - Ubuntu 26.04
+        - Fedora
+        - openSUSE Tumbleweed
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - Bare metal
+        - Virtual Machine (QEMU/KVM / VirtualBox / VMware)
+        - Container / chroot
+    validations:
+      required: true
+
+  - type: input
+    id: command
+    attributes:
+      label: Command and flags used
+      placeholder: "e.g., curl -fsSL .../install.sh | sh (or lerp-up install --greeter --config-mode merge)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Full installer output and `lerp-up doctor`
+      description: Paste the terminal output (text, not screenshot) and `/etc/os-release` if on a derivative distro.
+      render: text
+    validations:
+      required: true
