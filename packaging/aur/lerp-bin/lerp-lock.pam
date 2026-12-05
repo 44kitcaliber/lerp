@@ -1,0 +1,3 @@
+#%PAM-1.0
+# Lerp lockscreen PAM configuration (managed by lerp-bin)
+auth        include     system-auth

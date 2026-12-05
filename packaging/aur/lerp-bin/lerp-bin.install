@@ -1,0 +1,26 @@
+post_install() {
+    if [ -x /opt/lerp/current/bin/lerp-init-abi-shims ]; then
+        /opt/lerp/current/bin/lerp-init-abi-shims || true
+    fi
+    cat <<'EOF'
+==> Lerp installed to /opt/lerp.
+==> Select "Lerp" from your login manager or run `hyprlerp-session` from a TTY.
+    User configs, portals, and default wallpapers are initialized automatically on first launch.
+==> Optional: to install the Lerp greetd login screen, install `greetd` and run:
+    sudo /opt/lerp/desktop/share/lerp/greeter/scripts/install.sh
+EOF
+}
+
+post_upgrade() {
+    if [ -x /opt/lerp/current/bin/lerp-init-abi-shims ]; then
+        /opt/lerp/current/bin/lerp-init-abi-shims || true
+    fi
+    cat <<'EOF'
+==> Lerp upgraded. Your user shell configs will refresh automatically on next login
+    (or run `lerp-user-setup --force` now).
+EOF
+}
+
+pre_remove() {
+    rm -rf /opt/lerp/current/abi-shims 2>/dev/null || true
+}

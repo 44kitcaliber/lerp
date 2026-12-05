@@ -1,0 +1,159 @@
+# Maintainer: dpejoh <me@dpejoh.com>
+pkgname=lerp-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="macOS-inspired Wayland desktop environment built on hyprlerp and Quickshell"
+arch=('x86_64')
+url="https://github.com/thelerp/lerp"
+license=('GPL-3.0-or-later' 'MIT' 'BSD-3-Clause' 'OFL-1.1')
+provides=('lerp')
+conflicts=('lerp' 'lerp-git')
+options=('!strip' '!debug')
+install=lerp-bin.install
+
+depends=(
+    'bluez'
+    'bluez-utils'
+    'curl'
+    'dbus'
+    'expat'
+    'ffmpeg'
+    'fontconfig'
+    'freetype2'
+    'ghostty'
+    'glib2'
+    'gnome-calculator'
+    'gnome-keyring'
+    'gnome-text-editor'
+    'grim'
+    'gvfs'
+    'iproute2'
+    'jq'
+    'libdrm'
+    'libffi'
+    'libglvnd'
+    'libnotify'
+    'libpipewire'
+    'libpulse'
+    'libva'
+    'libx11'
+    'libxcb'
+    'libxext'
+    'libxfixes'
+    'libxrandr'
+    'libxrender'
+    'mesa'
+    'nautilus'
+    'networkmanager'
+    'pam'
+    'pipewire'
+    'pipewire-pulse'
+    'polkit'
+    'power-profiles-daemon'
+    'python-gobject'
+    'seatd'
+    'slurp'
+    'systemd-libs'
+    'upower'
+    'vulkan-icd-loader'
+    'wf-recorder'
+    'wireplumber'
+    'wl-clipboard'
+    'xdg-desktop-portal'
+    'xdg-desktop-portal-gtk'
+    'xdg-user-dirs'
+    'xkeyboard-config'
+    'xorg-xwayland'
+    'zlib'
+)
+
+optdepends=(
+    'brightnessctl: laptop backlight and keyboard brightness controls'
+    'ddcutil: external monitor DDC/CI brightness control'
+    'fastfetch: system info display in About'
+    'fcitx5: CJK and dead-key input methods'
+    'flatpak: Flatpak app integration'
+    'gpu-screen-recorder: hardware replay screen recording'
+    'greetd: Lerp login screen greeter'
+    'imagemagick: wallpaper thumbnail and image processing'
+    'inotify-tools: file watchers for live reload'
+    'intel-media-driver: Intel VA-API hardware video decoding'
+    'libva-nvidia-driver: NVIDIA VA-API hardware video decoding'
+    'openbsd-netcat: network helper diagnostics'
+    'playerctl: media playback controls'
+    'wtype: Wayland synthetic text input for clipboard/emoji paste'
+)
+
+source=(
+    "lerp-runtime-${pkgver}-x86_64.tar.zst::https://github.com/thelerp/lerp/releases/download/v${pkgver}/lerp-runtime-x86_64.tar.zst"
+    "https://github.com/thelerp/lerp/releases/download/v${pkgver}/lerp-desktop-${pkgver}.tar.zst"
+    "https://github.com/thelerp/lerp/releases/download/v${pkgver}/lerp-assets-${pkgver}.tar.zst"
+    "lerp-up-${pkgver}-x86_64-linux-musl::https://github.com/thelerp/lerp/releases/download/v${pkgver}/lerp-up-x86_64-linux-musl"
+    "lerp-user-setup"
+    "hyprlerp-session"
+    "lerp.desktop"
+    "lerp-lock.pam"
+    "THIRD_PARTY_NOTICES.md"
+)
+
+noextract=(
+    "lerp-runtime-${pkgver}-x86_64.tar.zst"
+    "lerp-desktop-${pkgver}.tar.zst"
+    "lerp-assets-${pkgver}.tar.zst"
+)
+
+# Remote release checksums are populated automatically by ../update-aur.sh when cutting a tag.
+sha256sums=(
+    'SKIP'
+    'SKIP'
+    'SKIP'
+    'SKIP'
+    '100a77e4191ebf0bc8519558bfd59cf4ef8e5313f83726b29fbb40b1f703dfda'
+    'a7c09f592d10e1c738a0c7616d3d2e3a8dc87948d8b7051436dbfbbaf6dbe34a'
+    'c217e85991d267a1e857debad2bc1b1e0c6ac75c31896722cc7c4d8d52b8d45a'
+    'dcb4eb809a39883247088a3fac3fd1a6c2073ef69dd05283e43e9d2ac15c51b4'
+    '5ede60aa36267ddbbea693dc581b520de0b20f0cfb35cf3e298c36e46ae05b4d'
+)
+
+package() {
+    local rel_dir="${pkgdir}/opt/lerp/releases/${pkgver}"
+    install -d "${rel_dir}/runtime" "${rel_dir}/desktop" "${rel_dir}/assets"
+
+    bsdtar -xf "${srcdir}/lerp-runtime-${pkgver}-x86_64.tar.zst" -C "${rel_dir}/runtime"
+    bsdtar -xf "${srcdir}/lerp-desktop-${pkgver}.tar.zst" -C "${rel_dir}/desktop"
+    bsdtar -xf "${srcdir}/lerp-assets-${pkgver}.tar.zst" -C "${rel_dir}/assets"
+
+    ln -sfn "releases/${pkgver}/runtime" "${pkgdir}/opt/lerp/current"
+    ln -sfn "releases/${pkgver}/desktop" "${pkgdir}/opt/lerp/desktop"
+    ln -sfn "releases/${pkgver}/assets" "${pkgdir}/opt/lerp/assets"
+    ln -sfn "current/share" "${pkgdir}/opt/lerp/share"
+
+    # System executables, Wayland session, PAM lock config, and third-party license notices
+    install -Dm755 "${srcdir}/lerp-up-${pkgver}-x86_64-linux-musl" "${pkgdir}/usr/bin/lerp-up"
+    install -Dm755 "${srcdir}/lerp-user-setup" "${pkgdir}/usr/bin/lerp-user-setup"
+    install -Dm755 "${srcdir}/hyprlerp-session" "${pkgdir}/usr/bin/hyprlerp-session"
+    install -Dm644 "${srcdir}/lerp.desktop" "${pkgdir}/usr/share/wayland-sessions/lerp.desktop"
+    install -Dm644 "${srcdir}/lerp-lock.pam" "${pkgdir}/etc/pam.d/lerp-lock"
+    install -Dm644 "${srcdir}/THIRD_PARTY_NOTICES.md" "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_NOTICES.md"
+
+    # Desktop entry for Lerp Settings
+    if [ -f "${rel_dir}/desktop/share/applications/org.lerp.Settings.desktop" ]; then
+        install -Dm644 "${rel_dir}/desktop/share/applications/org.lerp.Settings.desktop" \
+            "${pkgdir}/usr/share/applications/org.lerp.Settings.desktop"
+    fi
+
+    # System-wide fonts and icon/cursor themes
+    if [ -d "${rel_dir}/assets/share/fonts" ]; then
+        install -d "${pkgdir}/usr/share/fonts/lerp"
+        cp -a "${rel_dir}/assets/share/fonts/." "${pkgdir}/usr/share/fonts/lerp/"
+    fi
+    for theme in MacOS-Like-Dark MacOS-Like-Light; do
+        if [ -d "${rel_dir}/assets/share/icons/${theme}" ]; then
+            install -d "${pkgdir}/usr/share/icons/${theme}"
+            cp -a "${rel_dir}/assets/share/icons/${theme}/." "${pkgdir}/usr/share/icons/${theme}/"
+        fi
+    done
+
+    # Record installed version for lerp-user-setup auto-sync
+    printf '%s\n' "${pkgver}-${pkgrel}" > "${pkgdir}/opt/lerp/.aur-version"
+}

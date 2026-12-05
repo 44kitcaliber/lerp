@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Lerp
+Comment=Lerp desktop session (hyprlerp)
+Exec=/usr/bin/hyprlerp-session
+Type=Application
+DesktopNames=Hyprland
