@@ -186,18 +186,26 @@ else
     ok "session entry does not request a terminal"
 fi
 # Validate the embedded shell command rather than relying on
-# desktop-file-validate, which rejects the session-specific DesktopNames key
-# and does not understand session entries.
+# desktop-file-validate, which rejects DesktopNames. Avoid double quotes in
+# Exec= since GDM wraps it in `"%s"` when invoking gdm-wayland-session.
 t_exec=$(sed -n 's/^Exec=//p' "$SESSION")
 case "$t_exec" in
-    'sh -c "'*'"') ;;
+    *'\"'*|*'"'*)
+        not_ok "session Exec has no double quotes (GDM compatibility)" "$SESSION"
+        ;;
     *)
-        not_ok "session Exec uses the expected sh -c form" "$SESSION"
+        ok "session Exec has no double quotes (GDM compatibility)"
+        ;;
+esac
+case "$t_exec" in
+    "sh -c '"*"'") ;;
+    *)
+        not_ok "session Exec uses the expected sh -c '...' form" "$SESSION"
         t_exec=""
         ;;
 esac
 if [ -n "$t_exec" ]; then
-    t_cmd=$(printf '%s\n' "$t_exec" | sed -e 's/^sh -c "//' -e 's/"$//')
+    t_cmd=$(printf '%s\n' "$t_exec" | sed -e "s/^sh -c '//" -e "s/'$//")
     printf '%s\n' "$t_cmd" > "$TMP/session-exec.sh"
     if sh -n "$TMP/session-exec.sh"; then
         ok "session Exec is a valid shell command"

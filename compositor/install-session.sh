@@ -14,6 +14,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 bindir=${XDG_BIN_HOME:-$HOME/.local/bin}
+sysbin=/usr/local/bin/hyprlerp-session
 
 install -Dm755 "$here/hyprlerp-session" "$bindir/hyprlerp-session"
 echo "installed $bindir/hyprlerp-session"
@@ -22,14 +23,15 @@ entry=$(mktemp)
 trap 'rm -f "$entry"' EXIT
 cat > "$entry" <<EOF
 [Desktop Entry]
-Name=Lerp
+Name=Lerp (hyprlerp)
 Comment=Lerp desktop session (hyprlerp)
-Exec=$bindir/hyprlerp-session
+Exec=$sysbin
 Type=Application
 DesktopNames=Hyprland
 EOF
 
-echo "writing /usr/share/wayland-sessions/hyprlerp.desktop (needs sudo):"
+echo "installing $sysbin and /usr/share/wayland-sessions/hyprlerp.desktop (needs sudo):"
 sed 's/^/    /' "$entry"
+sudo install -Dm755 "$here/hyprlerp-session" "$sysbin"
 sudo install -Dm644 "$entry" /usr/share/wayland-sessions/hyprlerp.desktop
-echo "done: pick \"Lerp\" from the gear menu on the login screen"
+echo "done: pick \"Lerp (hyprlerp)\" from the gear menu on the login screen"

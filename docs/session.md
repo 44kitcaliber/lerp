@@ -13,15 +13,15 @@ channel. Installing is in [`install.md`](install.md); per-user services are in
 [Desktop Entry]
 Type=Application
 Name=Lerp
-Exec=sh -c "if command -v uwsm >/dev/null 2>&1; then uwsm start -e -D Hyprland hyprland.desktop || exec Hyprland; exit 0; fi; exec Hyprland"
+Exec=sh -c 'if command -v uwsm >/dev/null 2>&1; then uwsm start -e -D Hyprland hyprland.desktop || exec Hyprland; exit 0; fi; exec Hyprland'
 TryExec=Hyprland
 DesktopNames=Hyprland
 ```
 
 - Named Lerp; `DesktopNames=Hyprland`, so portals and `XDG_CURRENT_DESKTOP` see Hyprland.
 - UWSM first when it is in `PATH` (`uwsm start`, a systemd user session); otherwise plain `Hyprland`.
-- The `Exec` value is double-quoted because the desktop-entry grammar reserves `;`, `&` and `>`
-  outside quotes.
+- The `Exec` value uses single quotes because GDM wraps `Exec` in `"%s"` when calling
+  `gdm-wayland-session`, so inner double quotes break argument parsing.
 - The launcher is inlined because login managers start with a minimal `PATH`. For a TTY, a
   nested compositor or a hand-written entry, use [`bin/lerp-session`](../bin/lerp-session)
   (`--dry-run` prints the command). Neither the entry nor the helper runs `sudo` or starts the
@@ -31,19 +31,19 @@ DesktopNames=Hyprland
 ## Lerp session
 
 [`compositor/install-session.sh`](../compositor/install-session.sh) adds a second entry,
-**Lerp**, next to the stock session:
+**Lerp (hyprlerp)**, next to the stock session:
 
 - It copies [`compositor/hyprlerp-session`](../compositor/hyprlerp-session) to
-  `$XDG_BIN_HOME` (default `~/.local/bin`).
-- It writes `/usr/share/wayland-sessions/hyprlerp.desktop` with `Exec` pointing at that
-  launcher. That directory is root-owned, so the script runs `sudo install` and asks for a
-  password. This is its only root step.
+  `$XDG_BIN_HOME` (default `~/.local/bin`) and `/usr/local/bin/hyprlerp-session`.
+- It writes `/usr/share/wayland-sessions/hyprlerp.desktop` with `Exec` pointing at
+  `/usr/local/bin/hyprlerp-session`. That directory is root-owned, so this step runs
+  `sudo install` and asks for a password.
 - The launcher starts the pinned `hyprlerp` build in `$HYPRLERP_PREFIX` (default
   `$XDG_DATA_HOME/lerp/hyprlerp`) via `start-hyprland`, after building it with
   [`compositor/build.sh`](../compositor/build.sh). If the build is missing, it starts the system
   Hyprland through `/usr/bin/start-hyprland`.
 
-Choose **Lerp** from the greeter's session menu. The stock **Hyprland** entry is
+Choose **Lerp (hyprlerp)** from the greeter's session menu. The stock **Hyprland** entry is
 unchanged and is the way back. Remove the entry with
 `sudo rm /usr/share/wayland-sessions/hyprlerp.desktop`; the launcher stays in `$XDG_BIN_HOME`.
 `hyprlerp` stores per-app remembered floating sizes under
