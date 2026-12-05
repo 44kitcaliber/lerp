@@ -1,6 +1,6 @@
 use crate::fs_ops::atomic_replace_dir;
 use crate::ledger::sha256_file;
-use ruzstd::StreamingDecoder;
+use ruzstd::decoding::StreamingDecoder;
 use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek};
