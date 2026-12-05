@@ -23,14 +23,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust musl toolchain
         run: |
           rustup target add x86_64-unknown-linux-musl
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools
       - name: Cache Cargo registry & target
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -52,7 +52,7 @@ jobs:
           cp packaging/verify-distro.sh out/verify-distro.sh
           chmod 755 out/lerp-up-x86_64-linux-musl out/install.sh out/verify-distro.sh
           (cd out && sha256sum lerp-up-x86_64-linux-musl > lerp-up-x86_64-linux-musl.sha256)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer
           path: out/
@@ -65,27 +65,27 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: src/lerp
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: thelerp/core
           path: src/core
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: thelerp/mac
           path: src/mac
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: thelerp/hyprdecor
           path: src/hyprdecor
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: thelerp/hyprlerp
           ref: hyprlerp
           path: src/hyprlerp
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: thelerp/greeter
           path: src/greeter
@@ -95,9 +95,9 @@ jobs:
           v="${{ inputs.version || github.ref_name }}"
           echo "version=${v#v}" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
       - name: Build base builder image (cached)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: src/lerp/packaging/builder
           file: src/lerp/packaging/builder/Dockerfile.base
@@ -111,7 +111,7 @@ jobs:
           tar -xf /tmp/lerp-builder-base.tar -C /tmp/lerp-builder-base-oci
           rm -f /tmp/lerp-builder-base.tar
       - name: Build deps builder image (cached)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: src/lerp/packaging/builder
           file: src/lerp/packaging/builder/Dockerfile.deps
@@ -157,7 +157,7 @@ jobs:
               printf '%s=%s\n' "$r" "$(git -C "src/$r" rev-parse --short HEAD)"
             done
           } | tee out/VERSIONS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bundles
           path: out/
@@ -183,7 +183,7 @@ jobs:
           - name: tumbleweed
             image: opensuse/tumbleweed:latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Run full headless E2E install + runtime + Clear icon + uninstall check
@@ -213,7 +213,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-files
           merge-multiple: true
@@ -275,7 +275,7 @@ jobs:
           $(cat release-files/VERSIONS.txt)
           \`\`\`
           EOF
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: release-files/*
           body_path: release-body.md
