@@ -8,7 +8,13 @@
 set -eu
 
 REPO="${LERP_REPO:-thelerp/lerp}"
-RELEASE_BASE="${LERP_RELEASE_BASE:-https://github.com/${REPO}/releases/latest/download}"
+if [ -n "${LERP_RELEASE_BASE:-}" ]; then
+    RELEASE_BASE="$LERP_RELEASE_BASE"
+elif [ -n "${LERP_TAG:-}" ]; then
+    RELEASE_BASE="https://github.com/${REPO}/releases/download/${LERP_TAG}"
+else
+    RELEASE_BASE="https://github.com/${REPO}/releases/latest/download"
+fi
 LOCAL_DIR=""
 
 while [ "$#" -gt 0 ]; do

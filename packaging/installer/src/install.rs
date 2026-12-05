@@ -34,6 +34,7 @@ pub struct InstallPaths {
     pub config_home: PathBuf,
     pub data_home: PathBuf,
     pub local_bin_dir: PathBuf,
+    pub wallpapers_dir: PathBuf,
     pub etc_pam_dir: PathBuf,
     pub sys_bin_dir: PathBuf,
     pub sys_sessions_dir: PathBuf,
@@ -44,6 +45,7 @@ pub struct InstallPaths {
 
 impl InstallPaths {
     pub fn from_env(prefix: PathBuf) -> Result<Self, String> {
+        let home = home_dir()?;
         let state_dir = xdg_state_home()?.join("lerp");
         Ok(Self {
             prefix,
@@ -51,7 +53,8 @@ impl InstallPaths {
             state_dir,
             config_home: xdg_config_home()?,
             data_home: xdg_data_home()?,
-            local_bin_dir: home_dir()?.join(".local/bin"),
+            local_bin_dir: home.join(".local/bin"),
+            wallpapers_dir: home.join("Pictures/Wallpapers"),
             etc_pam_dir: PathBuf::from("/etc/pam.d"),
             sys_bin_dir: PathBuf::from("/usr/local/bin"),
             sys_sessions_dir: PathBuf::from("/usr/share/wayland-sessions"),
@@ -71,6 +74,7 @@ impl InstallPaths {
             config_home: root.join("config"),
             data_home: root.join("data"),
             local_bin_dir: root.join(".local/bin"),
+            wallpapers_dir: root.join("Pictures/Wallpapers"),
             etc_pam_dir: root.join("etc/pam.d"),
             sys_bin_dir: root.join("usr/local/bin"),
             sys_sessions_dir: root.join("usr/share/wayland-sessions"),
@@ -1120,6 +1124,53 @@ fn wire_desktop_links(
     Ok(())
 }
 
+fn seed_default_wallpapers(dt_dest: &Path, wallpapers_dir: &Path) -> Result<(), String> {
+    let src_dir = dt_dest.join("config/quickshell/Mac/assets/wallpapers");
+    if !src_dir.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(wallpapers_dir)
+        .map_err(|e| format!("failed to create {}: {e}", wallpapers_dir.display()))?;
+    let entries = fs::read_dir(&src_dir)
+        .map_err(|e| format!("failed to read {}: {e}", src_dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let ty = entry.file_type().map_err(|e| e.to_string())?;
+        if !ty.is_file() {
+            continue;
+        }
+        let dest = wallpapers_dir.join(entry.file_name());
+        if fs::symlink_metadata(&dest).is_ok() {
+            continue;
+        }
+        let tmp = wallpapers_dir.join(format!(
+            ".{}.lerp-tmp.{}",
+            entry.file_name().to_string_lossy(),
+            std::process::id()
+        ));
+        fs::copy(entry.path(), &tmp).map_err(|e| {
+            format!(
+                "failed to copy default wallpaper {} -> {}: {e}",
+                entry.path().display(),
+                dest.display()
+            )
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+        }
+        fs::rename(&tmp, &dest).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!(
+                "failed to place default wallpaper {}: {e}",
+                dest.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn deploy_desktop_layer(
     dt_path: &Path,
     paths: &InstallPaths,
@@ -1142,6 +1193,7 @@ fn deploy_desktop_layer(
         &backup_root,
     )?;
     wire_desktop_links(&dt_dest, paths, installed_files)?;
+    seed_default_wallpapers(&dt_dest, &paths.wallpapers_dir)?;
     Ok(synced_backup.then_some(backup_root))
 }
 
@@ -2389,5 +2441,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn seed_default_wallpapers_copies_missing_and_preserves_existing() {
+        let tmp = TempDir::new("lerp-test-wallpapers");
+        let dt_dest = tmp.path().join("desktop");
+        let src_dir = dt_dest.join("config/quickshell/Mac/assets/wallpapers");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::write(src_dir.join("Golden Gate-dark.png"), b"dark-default").unwrap();
+        fs::write(src_dir.join("Golden Gate-light.png"), b"light-default").unwrap();
+
+        let wp_dir = tmp.path().join("Pictures/Wallpapers");
+        fs::create_dir_all(&wp_dir).unwrap();
+        fs::write(wp_dir.join("Golden Gate-dark.png"), b"user-custom").unwrap();
+
+        seed_default_wallpapers(&dt_dest, &wp_dir).unwrap();
+
+        assert_eq!(
+            fs::read(wp_dir.join("Golden Gate-dark.png")).unwrap(),
+            b"user-custom"
+        );
+        assert_eq!(
+            fs::read(wp_dir.join("Golden Gate-light.png")).unwrap(),
+            b"light-default"
+        );
     }
 }
