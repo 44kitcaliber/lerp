@@ -25,7 +25,7 @@ lock="$root/compositor/hyprlerp.lock"
     [ "$upstream_tag" = "v0.57.2" ] || fail "unexpected upstream_tag: $upstream_tag"
     [ "$upstream_commit" = "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947" ] || fail "unexpected upstream_commit: $upstream_commit"
     [ "$fork_branch" = "hyprlerp" ] || fail "unexpected fork_branch: $fork_branch"
-    [ "$fork_commit" = "63fd1674c65bef06266d3e61a028990ce1cf22fa" ] || fail "unexpected fork_commit: $fork_commit"
+    [ "$fork_commit" = "036ca4e62b6140b6f4646fc01822233450a324df" ] || fail "unexpected fork_commit: $fork_commit"
 )
 
 # 2. Syntax check all compositor shell scripts.
