@@ -631,12 +631,19 @@ int enableSleepLockMain(const QStringList &arguments)
     if (!readable)
         current.clear();
     const QString original = current;
+    // Repair hooks mangled by an earlier regex inserting --wait inside quotes.
+    static const QRegularExpression mangledWait(
+        QStringLiteral("(lock-via-ipc\\.sh)\\s+--wait([\"'])(?:\\s+--wait)?"));
+    current.replace(mangledWait, QStringLiteral("\\1\\2 --wait"));
+
     static const QRegularExpression missingWait(
-        QStringLiteral("(lock-via-ipc\\.sh)(?!\\s+--wait)"));
+        QStringLiteral("(lock-via-ipc\\.sh[\"']?+)(?!\\s+--wait)"));
     current.replace(missingWait, QStringLiteral("\\1 --wait"));
 
+    static const QRegularExpression hasWait(
+        QStringLiteral("lock-via-ipc\\.sh[\"']?+\\s+--wait"));
     QString changed;
-    if (current.contains(QLatin1String("lock-via-ipc.sh --wait"))) {
+    if (hasWait.match(current).hasMatch()) {
         changed = current;
     } else {
         QStringList lines = current.split(QLatin1Char('\n'));
