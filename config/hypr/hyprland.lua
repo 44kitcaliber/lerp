@@ -286,6 +286,11 @@ local function apply_saved_displays()
     local data = parse_json(text)
     if type(data) ~= "table" or type(data.modes) ~= "table" then return end
     local geometries = type(data.geometry) == "table" and data.geometry or {}
+    local options = type(data.options) == "table" and data.options or {}
+    local valid_cm = {
+        auto = true, srgb = true, wide = true, hdr = true,
+        hdredid = true, dcip3 = true, dp3 = true, adobe = true,
+    }
     local outputs = {}
     for output in pairs(data.modes) do
         if type(output) == "string" and output ~= "" then
@@ -302,7 +307,23 @@ local function apply_saved_displays()
                 pos = "auto"
             end
             local scale = type(g.scale) == "number" and g.scale == g.scale and g.scale > 0 and g.scale < math.huge and g.scale or 1
-            pcall(hl.monitor, { output = output, mode = mode, position = pos, scale = scale })
+            local spec = { output = output, mode = mode, position = pos, scale = scale }
+            local o = type(options[output]) == "table" and options[output] or nil
+            if o then
+                if o.bitdepth == 8 or o.bitdepth == 10 then
+                    spec.bitdepth = o.bitdepth
+                end
+                if type(o.cm) == "string" then
+                    local cm = o.cm:match("^%s*(.-)%s*$"):lower()
+                    if valid_cm[cm] then
+                        spec.cm = cm
+                    end
+                end
+                if o.vrr == 0 or o.vrr == 1 or o.vrr == 2 then
+                    spec.vrr = o.vrr
+                end
+            end
+            pcall(hl.monitor, spec)
         end
     end
 end
